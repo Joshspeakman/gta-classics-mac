@@ -196,6 +196,35 @@ static int pad_context(void)
 #endif
     return CTX_VEHICLE;
 }
+static int modern_on(void) { static int m = -1; if (m < 0) { const char *e = getenv("GTA_CONTROLS"); m = e && !strcmp(e, "modern"); } return m; }
+/* Modern: the accelerator and the brake as far as the triggers are pressed. The PS2's Cross and Square were
+ * pressure-sensitive and the games' vehicles still read them as 0..255 (CPad::GetAccelerate and GetBrake, divided by 255
+ * for the gas and brake pedals: cars, motorbikes, boats, aircraft), but the PC games only ever got 255 from a button.
+ * The host passes the triggers' travel (gta_pad_triggers); in a vehicle the trigger counts as pressed from a light touch,
+ * and the getters' 255 is scaled (pedal) when the trigger alone pressed it: not with A (nitrous: Cross too) or the
+ * keyboard's W/S or arrow keys held, which stay full. */
+static volatile float trig_l, trig_r;   /* 0..1 */
+static volatile int pedal_src;          /* bit 0: Cross from RT alone, bit 1: Square from LT (gta_pad_layout_) */
+void gta_pad_triggers(float lt, float rt) { trig_l = lt; trig_r = rt; }
+#define TRIG_ON 0.03f
+#if defined(GTA3_EDITION)
+enum { PADS0 = 0x007014a0u };   /* CPad::Pads[0] */
+static const uint32_t ACCEL_RET[] = {0x00493fa7u, 0x00493facu}, BRAKE_RET[] = {0x00493dc7u, 0x00493dccu};
+#elif defined(GTAVC_EDITION)
+enum { PADS0 = 0x007dacb8u };
+static const uint32_t ACCEL_RET[] = {0x004aa657u, 0x004aa65cu}, BRAKE_RET[] = {0x004aa857u, 0x004aa85cu};
+#else
+enum { PADS0 = 0x00b54f50u };
+static const uint32_t ACCEL_RET[] = {0x00544891u}, BRAKE_RET[] = {0x00544521u};
+#endif
+int w32_di_key_held(int dik);
+static void pedal(Ctx *c, int brake)   /* at the getter's ret: ax its answer, ecx the pad */
+{
+    if (!modern_on() || c->ecx != PADS0 || (c->eax & 0xffffu) != 255 || !(pedal_src & (brake ? 2 : 1))) return;
+    if (w32_di_key_held(brake ? 0x1f : 0x11) || w32_di_key_held(brake ? 0xd0 : 0xc8)) return;   /* S / W, Down / Up */
+    float t = ((brake ? trig_l : trig_r) - TRIG_ON) / (0.95f - TRIG_ON); if (t > 1) t = 1; if (t < 0) t = 0;
+    c->eax = (c->eax & ~0xffffu) | (uint32_t)(1 + lroundf(254 * t));
+}
 /* Modern: the right stick drives the games' own mouse camera (a free orbit camera, as in today's games: up looks up),
  * not their joystick look (GTA III and Vice City's had up and down the other way; San Andreas, whose PC camera on foot
  * follows the mouse in its Mouse + Keys control method, ignored it on foot). Its axes are then not reported as the
@@ -203,6 +232,7 @@ static int pad_context(void)
  * Counts a second at full tilt, after a dead zone and a curve (fine aim near the centre). */
 void w32_di_mouse_move(int dx, int dy);
 int gta_menu_frame(void);
+static int gta_camera_heading(double *deg);
 #if !defined(GTASA_EDITION)
 static volatile float orbit_rx;   /* Modern, in a vehicle: the right stick sideways (car_orbit) */
 #endif
@@ -245,10 +275,28 @@ uint32_t gta_pad_axes(float ax[6])   /* dinput8.c w32_di_pad, 250 times a second
 static volatile uint32_t pad_mapped;   /* the PS2 buttons last reported (gta_pad_aiming) */
 uint32_t gta_pad_layout_(uint32_t b);
 uint32_t gta_pad_layout(uint32_t b) { uint32_t r = gta_pad_layout_(b); pad_mapped = r; return r; }
-static int gta_pad_aiming(void) { return (pad_mapped >> 7) & 1; }   /* R1 (Modern: LT): targeting */
+static volatile int mouse_held;   /* the mouse's left and right buttons (gta_mouse_button) */
+void gta_mouse_button(int b, int down) { if (b == 0 || b == 1) { if (down) __atomic_or_fetch(&mouse_held, 1 << b, __ATOMIC_RELAXED); else __atomic_and_fetch(&mouse_held, ~(1 << b), __ATOMIC_RELAXED); } }
+/* a melee weapon in hand (fists, a bat, a knife...): LT locks on and the mouse punches as on the PS2, never the guns'
+ * strafe facing the camera. CPed's weapon slots and the slot in hand; the melee types come first in each game's list */
+static int player_melee(void)
+{
+    uint32_t ped = rt_r32(G_MEM, PLAYERS); if (ped < 0x10000u) return 0;
+#if defined(GTA3_EDITION)
+    return rt_r32(G_MEM, ped + 0x35c + 0x18 * G_MEM[ped + 0x498]) <= 1;     /* unarmed, baseball bat */
+#elif defined(GTAVC_EDITION)
+    return rt_r32(G_MEM, ped + 0x408 + 0x18 * G_MEM[ped + 0x504]) <= 11;    /* unarmed .. chainsaw */
+#else
+    uint8_t slot = G_MEM[ped + 0x718]; if (slot >= 13) return 0;
+    return rt_r32(G_MEM, ped + 0x5a0 + 0x1c * slot) <= 15;                   /* unarmed .. cane */
+#endif
+}
+static int gta_pad_aiming(void) { return (((pad_mapped >> 7) & 1) || mouse_held) && !player_melee(); }   /* R1 (Modern: LT): targeting; or the
+                                                                  mouse's fire or aim button held (the PC control: facing where the camera looks) */
 uint32_t gta_pad_layout_(uint32_t b)   /* the controller's buttons -> the PS2 pad's (same bit numbering) */
 {
     static int modern = -1; if (modern < 0) { const char *e = getenv("GTA_CONTROLS"); modern = e && !strcmp(e, "modern"); }
+    pedal_src = 0;
     if (!modern) return b;
     enum { B = 1 << 0, A = 1 << 1, X = 1 << 2, Y = 1 << 3, LT = 1 << 4, RT = 1 << 5, LB = 1 << 6, RB = 1 << 7, VIEW = 1 << 8, L3 = 1 << 9, R3 = 1 << 10,
            UP = 1 << 12, RIGHT = 1 << 13, DOWN = 1 << 14, LEFT = 1 << 15 };
@@ -261,6 +309,10 @@ uint32_t gta_pad_layout_(uint32_t b)   /* the controller's buttons -> the PS2 pa
     const uint32_t RADIO = L1;
 #endif
     uint32_t o = 0; int ctx = pad_context();
+    if (ctx == CTX_VEHICLE || ctx == CTX_AIRCRAFT) {   /* the triggers by their travel: a light touch already moves (pedal) */
+        b &= ~(uint32_t)(LT | RT); if (trig_l > TRIG_ON) b |= LT; if (trig_r > TRIG_ON) b |= RT;
+        pedal_src = ((b & RT) && (ctx == CTX_AIRCRAFT || !(b & A)) ? 1 : 0) | (b & LT ? 2 : 0);
+    }
     switch (ctx) {
     case CTX_FOOT:
         o = b & (VIEW | L3 | R3 | UP | RIGHT | DOWN | LEFT | A | X | Y);   /* sprint (tap: faster), jump, enter */
@@ -440,6 +492,7 @@ static const uint32_t WEATHER[3] = {0x00a0f974u, 0x00a0fa36u, 0x00a0fab2u}; enum
 #else
 static const uint32_t WEATHER[3] = {0x00c62180u, 0x00c62184u, 0x00c62188u}; enum { VEH_HEALTH = 0x4c0, VEH_SPEED = 0x44, PED_HEALTH = 0x540 };
 #endif
+static int dev_label, dev_trace, dev_frame, dev_model; static volatile int dev_spawn;
 static char dev_cmd[128]; static volatile int dev_pending; static float dev_speed; static int dev_speed_frames;
 void gta_dev_command(const char *cmd) { snprintf(dev_cmd, sizeof dev_cmd, "%s", cmd); __atomic_store_n(&dev_pending, 1, __ATOMIC_RELEASE); }
 static uint32_t player_vehicle(void)
@@ -452,6 +505,52 @@ static uint32_t player_vehicle(void)
 #endif
     uint32_t v = rt_r32(G_MEM, ped + PED_VEHICLE); return v >= 0x10000u ? v : 0;
 }
+#if defined(GTA3_EDITION)
+enum { CAM_ADDR = 0x0070be38u, CAM_CAMS_OFF = 0x1a4, CAM_SIZE_OFF = 0x1a4, PED_ROT_OFF = 0x2dc };
+#elif defined(GTAVC_EDITION)
+enum { CAM_ADDR = 0x007e3690u, CAM_CAMS_OFF = 0x188, CAM_SIZE_OFF = 0x1cc, PED_ROT_OFF = 0x374 };
+#endif
+/* development ("gta:state"): the player's place, facing and speed, and the camera's facing (degrees: 0 east, 90 north) */
+static double entity_heading(uint32_t e)
+{
+#if defined(GTASA_EDITION)
+    uint32_t m = rt_r32(G_MEM, e + 0x14); if (m < 0x10000u) return rdf(e + 0x10) * 180 / M_PI + 90; uint32_t fwd = m + 0x10;
+#else
+    uint32_t fwd = e + 0x14;
+#endif
+    return atan2(rdf(fwd + 4), rdf(fwd)) * 180 / M_PI;
+}
+static void dev_state(void)
+{
+    uint32_t ped = rt_r32(G_MEM, PLAYERS), v = player_vehicle(), e = v ? v : ped; if (ped < 0x10000u) return;
+#if defined(GTASA_EDITION)
+    uint32_t m = rt_r32(G_MEM, e + 0x14); uint32_t pos = m >= 0x10000u ? m + 0x30 : e + 4;
+#else
+    uint32_t pos = e + 0x34;
+#endif
+    float sx = rdf(e + VEH_SPEED), sy = rdf(e + VEH_SPEED + 4); double cam = 0; int hc = gta_camera_heading(&cam);
+#if !defined(GTASA_EDITION)
+    if (getenv("GTA_GATE_LOG")) { extern int gate_hits[], gate_cleared[], gate_count; char b[200] = ""; size_t n = 0;
+        for (int k = 0; k < gate_count; k++) n += (size_t)snprintf(b + n, sizeof b - n, " %d/%d", gate_cleared[k], gate_hits[k]);
+        fprintf(stderr, "gta: gates [%d] cleared/hits%s | cur %.1f dest %.1f\n", dev_label, b, rdf(ped + PED_ROT_OFF) * 180 / M_PI, rdf(ped + PED_ROT_OFF + 4) * 180 / M_PI); }
+#endif
+#if defined(GTA3_EDITION)
+    int ctl = G_MEM[PADS0 + 0xdf];   /* CPad::DisablePlayerControls: a cutscene, a script holding the player */
+#elif defined(GTAVC_EDITION)
+    int ctl = rt_r16(G_MEM, PADS0 + 0xf0);
+#else
+    int ctl = rt_r16(G_MEM, PADS0 + 0x10e);
+#endif
+    fprintf(stderr, "gta: state [%d] f%d %s at %.2f %.2f %.2f facing %.1f speed %.3f (%.1f deg) camera %s%.1f ctl %d veh %08x kind %d wep %d\n", dev_label, dev_frame, v ? "vehicle" : "on foot",
+            rdf(pos), rdf(pos + 4), rdf(pos + 8), entity_heading(e), sqrt(sx * sx + sy * sy), atan2(sy, sx) * 180 / M_PI, hc ? "" : "? ", cam, ctl, v,
+#if defined(GTASA_EDITION)
+            v ? G_MEM[v + VEH_SUBCLASS] : -1, (int)rt_r32(G_MEM, ped + 0x5a0 + 0x1c * G_MEM[ped + 0x718]));   /* CPed: weapons, the slot in hand */
+#elif defined(GTA3_EDITION)
+            v ? 0 : -1, (int)rt_r32(G_MEM, ped + 0x35c + 0x18 * G_MEM[ped + 0x498]));   /* CPed: weapons, the slot in hand */
+#else
+            v ? 0 : -1, (int)rt_r32(G_MEM, ped + 0x408 + 0x18 * G_MEM[ped + 0x504]));
+#endif
+}
 static void dev_tick(void)
 {
     if (__atomic_exchange_n(&dev_pending, 0, __ATOMIC_ACQ_REL)) {
@@ -461,8 +560,13 @@ static void dev_tick(void)
         else if (!strcmp(verb, "vhealth") && v) wrf(v + VEH_HEALTH, a);
         else if (!strcmp(verb, "vspeed") && v) { dev_speed = a; dev_speed_frames = b > 0 ? (int)b : 120; }
         else if (!strcmp(verb, "phealth")) { uint32_t ped = rt_r32(G_MEM, PLAYERS); if (ped >= 0x10000u) wrf(ped + PED_HEALTH, a); }
+        else if (!strcmp(verb, "spawncar")) { dev_spawn = 1; dev_model = (int)a; }   /* San Andreas: the vehicle cheats' own call (a model, or the Bloodring Banger), at the next frame */
+        else if (!strcmp(verb, "guns")) dev_spawn = 2;       /* San Andreas: the first weapon set's cheat (CCheat's table, entry 0) */
+        else if (!strcmp(verb, "state")) { dev_label = (int)a; dev_trace = b > 0 ? (int)b : 1; }   /* gta:state,label[,frames]: every 4th frame for that long */
         fprintf(stderr, "gta: dev %s%s\n", dev_cmd, (!strcmp(verb, "vhealth") || !strcmp(verb, "vspeed")) && !v ? " (not in a vehicle)" : "");
     }
+    dev_frame++;
+    if (dev_trace > 0) { if (dev_trace-- % 4 == 1 || !dev_trace) dev_state(); }
     if (dev_speed_frames > 0) {   /* along the vehicle's forward vector */
         uint32_t v = player_vehicle(); dev_speed_frames--; if (!v) { dev_speed_frames = 0; return; }
 #if defined(GTASA_EDITION)
@@ -485,25 +589,142 @@ enum { CAM = 0x0070be38u, CAM_CAMS = 0x1a4, CAM_SIZE = 0x1a4, CAM_SRC = 0x14c, C
 #else
 enum { CAM = 0x007e3690u, CAM_CAMS = 0x188, CAM_SIZE = 0x1cc, CAM_SRC = 0x174, CAM_SRC2 = 0x180 };
 #endif
+static int gta_camera_heading(double *deg)   /* the active camera's Front (just before its Source) */
+{
+    uint8_t a = G_MEM[CAM + 0x76]; if (a >= 3) return 0; uint32_t front = CAM + CAM_CAMS + a * CAM_SIZE + CAM_SRC - 0xc;
+    float x = rdf(front), y = rdf(front + 4); if (x * x + y * y < 1e-6f) return 0;
+    *deg = atan2(y, x) * 180 / M_PI; return 1;
+}
+/* Modern, GTA III and Vice City: with their mouse camera on foot (CCam mode 4 followed with the mouse) the PC games
+ * turn the player to where the camera looks every frame and make his walk a strafe: the camera's processing sets his
+ * m_fRotationCur and Dest from its Front and his heading (CAMTURN), the ped's movement turns his walk to the camera
+ * (STRAFE), each behind a test of the camera mode and of the ped being in control, and CPlayerPed::ProcessControl picks
+ * the strafing control (MOVE_TEST). Under Modern, while not aiming (LT, or the mouse's fire or aim button), those tests
+ * answer no, so he turns and runs the way the left stick points as on the PS2; aiming keeps the PC's facing where the
+ * camera looks. gate: at the test instruction (al the answer). */
+#if defined(GTA3_EDITION)
+static const uint32_t GATES[] = {0x004f0bcau /* MOVE_TEST */, 0x0045e1b1u, 0x004612f3u /* CAMTURN */, 0x004c7e74u /* STRAFE */};
+#else
+static const uint32_t GATES[] = {0x00537c11u /* MOVE_TEST */, 0x0047cc58u, 0x0047ee84u /* CAMTURN */, 0x0050a7a8u, 0x004efeefu /* STRAFE */};
+#endif
+enum { NGATES = sizeof GATES / sizeof *GATES };
+int gate_count = NGATES;
+int gate_hits[NGATES], gate_cleared[NGATES];   /* (development: GTA_GATE_LOG) */
+static int gate(Ctx *c, uint32_t addr)
+{
+    for (int k = 0; k < NGATES; k++) if (addr == GATES[k]) {
+        static int off = -1; static char list[256]; if (off < 0) { const char *e = getenv("GTA_GATE_OFF"); snprintf(list, sizeof list, ",%s,", e ? e : ""); off = 1; }
+        char me[16]; snprintf(me, sizeof me, ",%x,", addr); if (strstr(list, me)) return 1;   /* development: GTA_GATE_OFF=<hex,...> leaves those as released */
+        gate_hits[k]++;
+        uint8_t a = G_MEM[CAM + 0x76];
+        if ((c->eax & 0xff) && modern_on() && !gta_pad_aiming() && a < 3 && rt_r16(G_MEM, CAM + CAM_CAMS + a * CAM_SIZE + 0xc) == 4) {
+            c->eax &= ~0xffu; gate_cleared[k]++;
+        }
+        return 1;
+    }
+    return 0;
+}
+/* The mouse (Modern) looks round the car the same way, as in today's games: the camera stays where the mouse leaves it
+ * (placed round the car each frame, the string's pull held off), up and down raise and lower it round the car, and once
+ * the mouse has been still for a moment while the car moves it eases back behind. GTA III and Vice City read the mouse
+ * in vehicles for nothing else (dinput8.c w32_di_mouse_move passes the movement here as well). */
+static volatile int look_mx, look_my;   /* the mouse's movement in a vehicle since the last frame */
+static volatile double look_t;   /* the last time the camera was turned by hand (the right stick or the mouse: cam_follow) */
+static volatile int follow_moving;   /* cam_follow's own mouse movement under way (not a hand's) */
+void gta_mouse_look(int dx, int dy)     /* dinput8.c, each mouse movement (the host's, and the right stick's on foot) */
+{
+    if (!follow_moving && (dx || dy)) look_t = now_ms();
+    static int modern = -1; if (modern < 0) { const char *e = getenv("GTA_CONTROLS"); modern = e && !strcmp(e, "modern"); }
+    if (!modern || gta_menu_frame() || pad_context() == CTX_FOOT) return;
+    __atomic_fetch_add(&look_mx, dx, __ATOMIC_RELAXED); __atomic_fetch_add(&look_my, dy, __ATOMIC_RELAXED);
+}
+static double wrap_pi(double a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI) a += 2 * M_PI; return a; }
 static void car_orbit(void)
 {
     static double last; double now = now_ms(), dt = last ? (now - last) / 1000 : 0; last = now; if (dt > 0.05) dt = 0.05;
-    float rx = orbit_rx; if (!rx || !dt) return;
-    uint8_t a = G_MEM[CAM + 0x76]; if (a >= 3) return;
-    uint32_t cam = CAM + CAM_CAMS + a * CAM_SIZE; if (rt_r16(G_MEM, cam + 0xc) != 18) return;   /* MODE_CAM_ON_A_STRING */
-    uint32_t v = player_vehicle(); if (!v) return;
-    float cx, cy; memcpy(&cx, G_MEM + v + 0x34, 4); memcpy(&cy, G_MEM + v + 0x38, 4);
-    double t = -rx * (rx < 0 ? -rx : rx) * 3.0 * dt, c = cos(t), sn = sin(t);   /* up to 3 radians a second, squared: right turns the view right */
+    static int look; static double yaw, pitch, still, h0;   /* the mouse's look: on; radians from behind the car and up from
+                                                                where the camera was; seconds the mouse has been still;
+                                                                the camera's height over the car when it began */
+    int mx = __atomic_exchange_n(&look_mx, 0, __ATOMIC_RELAXED), my = __atomic_exchange_n(&look_my, 0, __ATOMIC_RELAXED);
+    float rx = orbit_rx;
+    uint8_t a = G_MEM[CAM + 0x76]; uint32_t v = player_vehicle();
+    if (a >= 3 || !v) { look = 0; return; }
+    uint32_t cam = CAM + CAM_CAMS + a * CAM_SIZE; if (rt_r16(G_MEM, cam + 0xc) != 18) { look = 0; return; }   /* MODE_CAM_ON_A_STRING */
+    if (!dt) return;
+    float cx = rdf(v + 0x34), cy = rdf(v + 0x38), cz = rdf(v + 0x3c);
+    if (!look && !mx && !my) {   /* the right stick alone: the camera turned about the car, the string brings it back */
+        if (!rx) return;
+        double t = -rx * (rx < 0 ? -rx : rx) * 3.0 * dt, c = cos(t), sn = sin(t);   /* up to 3 radians a second, squared: right turns the view right */
+        for (int k = 0; k < 2; k++) {
+            uint32_t at = cam + (k ? CAM_SRC2 : CAM_SRC); float x = rdf(at), y = rdf(at + 4);
+            double dx = x - cx, dy = y - cy; if (dx * dx + dy * dy > 40 * 40) continue;   /* not this car's camera */
+            wrf(at, (float)(cx + dx * c - dy * sn)); wrf(at + 4, (float)(cy + dx * sn + dy * c));
+        }
+        return;
+    }
+    double ox = rdf(cam + CAM_SRC) - cx, oy = rdf(cam + CAM_SRC + 4) - cy, d = sqrt(ox * ox + oy * oy);
+    if (d > 40 || d < 0.5) { look = 0; return; }   /* not this car's camera */
+    double behind = atan2(-rdf(v + 0x18), -rdf(v + 0x14));   /* the car's forward vector, reversed */
+    if (!look) { look = 1; yaw = wrap_pi(atan2(oy, ox) - behind); pitch = 0; h0 = rdf(cam + CAM_SRC + 8) - cz; still = 0; }
+    if (mx || my) {   /* as the game's own mouse camera on foot (its default sensitivity): right turns the view right,
+                         down looks down */
+        yaw = wrap_pi(yaw - mx * 0.0025); pitch += my * 0.0025; still = 0;
+        if (pitch < -0.35) pitch = -0.35; if (pitch > 1.0) pitch = 1.0;
+    } else still += dt;
+    if (rx) { yaw = wrap_pi(yaw - rx * (rx < 0 ? -rx : rx) * 3.0 * dt); still = 0; }
+    if (still > 1.5) {   /* let go: back behind while the car moves */
+        float vx = rdf(v + VEH_SPEED), vy = rdf(v + VEH_SPEED + 4);
+        if (vx * vx + vy * vy > 0.02f * 0.02f) {
+            double k = exp(-2.5 * dt); yaw *= k; pitch *= k;
+            if (fabs(yaw) < 0.03 && fabs(pitch) < 0.03) look = 0;
+        }
+    }
+    double ang = behind + yaw, z = cz + h0 + d * sin(pitch); if (z < cz + 0.3) z = cz + 0.3;
     for (int k = 0; k < 2; k++) {
-        uint32_t at = cam + (k ? CAM_SRC2 : CAM_SRC); float x, y; memcpy(&x, G_MEM + at, 4); memcpy(&y, G_MEM + at + 4, 4);
-        double dx = x - cx, dy = y - cy; if (dx * dx + dy * dy > 40 * 40) continue;   /* not this car's camera */
-        wrf(at, (float)(cx + dx * c - dy * sn)); wrf(at + 4, (float)(cy + dx * sn + dy * c));
+        uint32_t at = cam + (k ? CAM_SRC2 : CAM_SRC); double dx = rdf(at) - cx, dy = rdf(at + 4) - cy, r = sqrt(dx * dx + dy * dy);
+        if (r > 40) continue;
+        if (k) r = d;
+        wrf(at, (float)(cx + r * cos(ang))); wrf(at + 4, (float)(cy + r * sin(ang))); wrf(at + 8, (float)z);
     }
 }
+#else
+static volatile double look_t; static volatile int follow_moving;
+void gta_mouse_look(int dx, int dy) { if (!follow_moving && (dx || dy)) look_t = now_ms(); }   /* San Andreas: its own mouse camera in vehicles */
+static int gta_camera_heading(double *deg)   /* TheCamera (0xb50bf0: a CPlaceable, its matrix at +0x14): its forward vector */
+{
+    uint32_t m = rt_r32(G_MEM, 0x00b50bf0u + 0x14); if (m < 0x10000u) return 0;
+    float x = rdf(m + 0x10), y = rdf(m + 0x14); if (x * x + y * y < 1e-6f) return 0;
+    *deg = atan2(y, x) * 180 / M_PI; return 1;
+}
 #endif
+/* Modern, on foot: the camera stays where the right stick or the mouse leaves it; once neither has turned it for two
+ * seconds while the player runs, it eases round behind him (as the car camera does), turned by the mouse movement the
+ * games' own camera reads. Not while aiming, not when he runs toward the camera (it would swing right round), and never
+ * up or down. Each frame on the game's thread (gta_frame_prefs), so it goes by the game's time: a hitch doesn't save
+ * up a turn. */
+static void cam_follow(double dt)
+{
+    static double ramp, fx, move_t;
+    uint32_t ped = rt_r32(G_MEM, PLAYERS); double cam, now = now_ms();
+    if (!look_t) look_t = now;
+    float sx = ped >= 0x10000u ? rdf(ped + VEH_SPEED) : 0, sy = ped >= 0x10000u ? rdf(ped + VEH_SPEED + 4) : 0;
+    int moving = sx * sx + sy * sy >= 0.03f * 0.03f; if (!moving) move_t = 0; else if (!move_t) move_t = now;
+    if (!dt || ped < 0x10000u || !moving || gta_pad_aiming() || (pad_mapped & 1) || now - look_t < 2000 || now - move_t < 2000 || !gta_camera_heading(&cam)) {
+        ramp = 0; fx = 0; return;   /* (pad_mapped bit 0: Circle, attack: not while firing) */
+    }
+    double err = (entity_heading(ped) - cam) * M_PI / 180; while (err > M_PI) err -= 2 * M_PI; while (err < -M_PI) err += 2 * M_PI;
+    if (fabs(err) > 2.6) { ramp = 0; return; }   /* (about 150 degrees: toward the camera) */
+    ramp = ramp + dt / 0.8 > 1 ? 1 : ramp + dt / 0.8;   /* eased in */
+    double w = err * 1.0; if (w > 0.6) w = 0.6; if (w < -0.6) w = -0.6;   /* radians a second: a wide arc */
+    fx -= w * ramp * dt / 0.0053;   /* the games' mouse camera: 0.0053 radians a count, measured (right turns the view right) */
+    int dx = (int)fx; fx -= dx;
+    if (dx) { follow_moving = 1; w32_di_mouse_move(dx, 0); follow_moving = 0; }
+}
 void gta_frame_prefs(int menu)   /* each Present (d3d9.c); menu: no 3D drawn in the frame */
 {
     dev_tick();
+    { static double last; double now = now_ms(), dt = last ? (now - last) / 1000 : 0; last = now; if (dt > 0.05) dt = 0.05;
+      if (!menu && modern_on() && pad_context() == CTX_FOOT) cam_follow(dt); }
     teleport_now();
 #if !defined(GTASA_EDITION)
     if (!menu) car_orbit();
@@ -704,12 +925,31 @@ static int hf_hook(Ctx *c, uint32_t addr)
     return 0;
 #endif
 }
+/* CBrightLights::RegisterOne (pos, up, side, front: 12 floats, then the type byte; cdecl): the head and tail lights'
+ * "bright lights" (types 4-11, front and rear in four shapes) are see-through boxes standing out from the lamps, drawn
+ * untextured with hard edges; today's screens show them as boxes in front of the lights. Not registered (the lamps'
+ * own lit textures and coronas remain); traffic lights and sirens keep theirs. GTA_CAR_LIGHT_BOXES=1 keeps them. */
+#ifndef HIGH_FPS_SA
+#if defined(GTA3_EDITION)
+enum { BRIGHT_LIGHT = 0x0051ad90u };
+#else
+enum { BRIGHT_LIGHT = 0x00571710u };
+#endif
+static int car_light_box(Ctx *c)
+{
+    static int keep = -1; if (keep < 0) { const char *e = getenv("GTA_CAR_LIGHT_BOXES"); keep = e && *e == '1'; }
+    uint8_t type = G_MEM[c->esp + 0x34];
+    if (keep || type < 4 || type > 11) return 0;
+    c->esp += 4; return 1;   /* returned at once */
+}
+#endif
 /* CParticle::Update (no arguments): only when a 30 fps frame's time has passed, with all of it */
 #ifdef HIGH_FPS_SA
 int gta3_override(Ctx *c, uint32_t addr) { (void)c; (void)addr; return 0; }
 #else
 int gta3_override(Ctx *c, uint32_t addr)
 {
+    if (addr == BRIGHT_LIGHT) return car_light_box(c);
     if (addr != PARTICLES || !hf_on() || rt_r32(G_MEM, c->esp) != PARTICLES_RET) return 0;   /* only CGame::Process's call,
                                                                                          whose return puts the step back */
     hf_update(); float step = rdf(TIME_STEP); hf.particles += step;
@@ -753,6 +993,13 @@ static int vc_trails(void) { static int on = -1; if (on < 0) { const char *e = g
 #endif
 int gta3_hook(Ctx *c, uint32_t addr)
 {
+#ifdef GTASA_EDITION
+    if (addr == 0x0054265au && dev_spawn) {   /* (Idle: each frame) */
+        uint32_t m = (uint32_t)dev_model;   /* CCheat::VehicleCheat(model) 0x43b8c0; the first weapon set's cheat 0x439dd0 */
+        if (dev_spawn == 2) guest_call(c, 0x00439dd0u, 0, 0); else if (m) guest_call(c, 0x0043b8c0u, 1, &m); else guest_call(c, 0x0043bcc0u, 0, 0);
+        fprintf(stderr, "gta: dev %s (the cheat's call)\n", dev_spawn == 2 ? "guns" : "a vehicle"); dev_spawn = 0;
+    }
+#endif
 #ifdef GTAVC_EDITION
     if (addr == VC_BLUR_OFF1 || addr == VC_BLUR_OFF2) { if (vc_trails()) c->eax = (c->eax & ~0xffu) | 1; return 1; }   /* mov [BlurOn], al */
 #endif
@@ -797,17 +1044,12 @@ int gta3_hook(Ctx *c, uint32_t addr)
 #else
     if (addr == LIMIT_TEST) { ST(0) = now_ms() - lim_due; return 1; }                         /* st(0): the time since, ms */
 #endif
-#if defined(GTA3_EDITION)
-    /* Modern: GTA III's player on foot with the mouse camera (the right stick) moves as on the PS2, toward where the
-     * left stick points from the camera (CPlayerPed::PlayerControlZelda), not by turning with the stick as its PC
-     * controls do (PlayerControl1stPersonRunAround); while aiming (LT) the PC control keeps him facing where the
-     * camera looks. 0x4f0bca: the test of CCam::Using3rdPersonMouseCam()'s answer in CPlayerPed::ProcessControl. */
-    if (addr == 0x004f0bcau) {
-        static int modern = -1; if (modern < 0) { const char *e = getenv("GTA_CONTROLS"); modern = e && !strcmp(e, "modern"); }
-        if (modern && !gta_pad_aiming()) c->eax &= ~0xffu;
-        return 1;
-    }
+    /* Modern on foot: the PS2's movement under the mouse camera (gate) */
+#if defined(GTA3_EDITION) || defined(GTAVC_EDITION)
+    if (gate(c, addr)) return 1;
 #endif
+    for (unsigned k = 0; k < sizeof ACCEL_RET / sizeof *ACCEL_RET; k++) if (addr == ACCEL_RET[k]) { pedal(c, 0); return 1; }
+    for (unsigned k = 0; k < sizeof BRAKE_RET / sizeof *BRAKE_RET; k++) if (addr == BRAKE_RET[k]) { pedal(c, 1); return 1; }
     if (addr == LIMIT_RUN) {
         double now = now_ms(), per = 1000.0 / (rt_r32(G_MEM, RS_MAX_FPS) ? rt_r32(G_MEM, RS_MAX_FPS) : 30);
         lim_due = now - lim_due > 2 * per ? now : lim_due + per;   /* behind by more than a frame: from now */

@@ -1,5 +1,7 @@
 # GTA Classics: GTA III, Vice City and San Andreas, native for Apple Silicon
 
+![GTA Classics](media/hero.jpg)
+
 Rockstar's **Grand Theft Auto III** (2001), **Vice City** (2002) and **San Andreas** (2004), statically recompiled from
 your own Steam copies into native arm64 code and drawn with Metal: no Wine, no Rosetta, no emulator. One app,
 **GTA Classics**, with a card for each game. It uses the same recompiler and Windows runtime as the author's Dungeon
@@ -7,8 +9,8 @@ Siege, Delta Force, Diablo II, Fallout: New Vegas and Sims ports.
 
 | | |
 |---|---|
-| ![GTA III: Callahan Bridge](docs/screenshots/gta3.jpg) | ![Vice City, with the PS2's trails](docs/screenshots/vice-city.jpg) |
-| ![San Andreas: Jefferson, PS2 lighting](docs/screenshots/san-andreas.jpg) | ![The launch window](docs/screenshots/launcher.jpg) |
+| ![GTA III: Trenton, Liberty City](docs/screenshots/gta3.jpg) | ![Vice City: downtown](docs/screenshots/vice-city.jpg) |
+| ![San Andreas: the Las Venturas strip](docs/screenshots/san-andreas.jpg) | ![The launch window](docs/screenshots/launcher.jpg) |
 
 Nothing from the games is in this repository. `./install.sh` imports your copies (an APFS clone: no extra space),
 undoes the Steam wrapper on a copy in the build folder, recompiles that copy and installs the app. The Mac releases on
@@ -19,8 +21,9 @@ macOS; this port takes the Windows executables from inside them.
 
 - **Widescreen, the right way.** The 3D view widens with the screen and keeps the 4:3 height (Hor+), in the display's
   own shape (a MacBook's 16:10, below or around the notch) or a true 16:9. The HUD keeps its shape in the corners (or
-  centred in a 4:3 frame); menus and loading screens are shown 4:3. Each game's own Widescreen switch turns it on and
-  off.
+  centred in a 4:3 frame); menus stay in a 4:3 frame, and the loading screens' art fills the wide screen in its own
+  shape, steady from the first frame. GTA III's radar blips are drawn at the screen's scale instead of shrinking to
+  specks at Retina sizes. Each game's own Widescreen switch turns it on and off.
 - **60 fps or the display's rate.** Timers, flashing, particles, spin damping and scripted gates and lifts are kept at
   the 30 fps pace the games were made for (FusionFix's HighFPS fixes, ported). The games' frame limiters, which
   turned San Andreas' 30 into 25 (and 60 into 43) and GTA III's and Vice City's 120 into 60, keep the rate exactly,
@@ -28,17 +31,32 @@ macOS; this port takes the Windows executables from inside them.
   come near the display's rate is held at an even 60.
 - **PS2 lighting.** San Andreas' PS2 colour filter (the warm Los Santos look) and its radiosity glow, Vice City's PS2
   trails, and the PS2's light clamping on cars and people in all three. GTA III's own Trails work at any resolution.
+- **Picture controls**: Brightness, Contrast, Saturation and Gamma for each game, applied as the picture goes to the
+  screen, on top of the game's own Brightness setting, and kept between sessions.
+- **Fixes to the PC releases' drawing**: a car's paint shows under its reflections again (the texture ops the PC
+  games rely on are all drawn), and the hard-edged boxes the PC release drew in front of car lights are gone.
 - **Every graphics option works**, in the launcher and in each game's Display Setup: resolution (any size up to the
   display's Retina pixels), 16-bit or 32-bit colour, antialiasing (2x or 4x MSAA), draw distance, frame limiter; and
   anisotropic filtering (16x), so roads and walls seen at a slant stay steady instead of shimmering.
 - **Modern controllers** out of the box (Xbox, PlayStation, Switch Pro, any MFi pad), laid out as on the PS2
-  (Classic) or as the Definitive Edition's Modern scheme (triggers to drive, aim and shoot; A to pedal a bicycle, tap
-  for speed).
+  (Classic) or as the Definitive Edition's Modern scheme:
+  - on foot, the left stick runs the player the way it points, as on the PS2, while the right stick (or the mouse)
+    turns the camera freely round him; it eases back behind after a moment. Aiming a gun switches to over-the-shoulder
+    movement; with fists or a melee weapon the PS2 movement stays, with the lock-on as on the PS2;
+  - the triggers drive, aim and shoot, and are read as far as they are pressed: half a trigger is half throttle or
+    half brake;
+  - A pedals a bicycle (tap for speed);
+  - the mouse looks round a car in GTA III and Vice City, which had no mouse camera in vehicles;
+  - Look Speed has seven steps from Slowest to Highest, and Invert Look;
+  - holding View + Menu for a second and a half quits the game, as Command-Q does.
 - **Sound**: radio, effects and cutscenes in all three (Miles for GTA III and Vice City, DirectSound for San Andreas),
   and the intro movies.
 - **Mods**: a Mods window that browses GameBanana, installs file mods and orders them. For San Andreas, *Restore
   from Disc* brings back what later releases removed (the cut radio songs, the 2005 signage and loading screens,
   the original scripts) from your own 2005 DVD, with an opt-in Hot Coffee switch.
+- **A launch window in the games' own style**: each game's front-end look, its loading screens from your own copy,
+  its fonts and colours, and a **radio** that plays every station of each city from your copy: GTA III's and Vice
+  City's as live broadcasts, San Andreas' put together from its song, DJ and advert packs at their true pitch.
 
 See [docs/GRAPHICS.md](docs/GRAPHICS.md), [docs/CONTROLLERS.md](docs/CONTROLLERS.md) and [docs/MODS.md](docs/MODS.md)
 for the details, and [docs/PORT.md](docs/PORT.md) for how the port works.
@@ -76,22 +94,34 @@ GTA Vice City | GTA San Andreas> User Files`.
 
 ## The launch window
 
-![Graphics Options](docs/screenshots/launcher-graphics.jpg)
+![Advanced Options](docs/screenshots/launcher-options.jpg)
 
 ←/→ choose a game, ↑/↓ the tiles, Return plays, Esc quits. The tiles:
 
-- **Graphics Options**, kept for each game (Display and Notch for all): Display (Full Screen / Window), Notch (Below It /
+- **Advanced Options**, kept for each game (Display and Notch for all): Display (Full Screen / Window), Notch (Below It /
   Around It), Resolution (Standard / Retina / Native, the panel's own pixels when the display is scaled / As Set in
   Game), Colour (32-Bit / 16-Bit), Widescreen (Display shape / 16:9 / Off 4:3), HUD (Corners / Centred 4:3),
   Anti-Aliasing (Off / 2x / 4x MSAA), Texture Filtering (16x / 4x anisotropic / Off as released), VSync, Frame Rate (60 / the display's rate / 30 Original), Lighting (PS2 / PC as
-  released), Controls (Classic PS2 / Modern, as the Definitive Edition), Look Speed and Invert Look. The choices are
+  released), Brightness, Contrast, Saturation and Gamma (the picture as it goes to the screen), Controls (Classic PS2 / Modern, as the Definitive Edition), Look Speed (Slowest to Highest) and Invert Look. The panel scrolls (the wheel, or ↑/↓). The choices are
   given to the game each time it starts; what you change in a game's own Display Setup lasts for that session (choose
   *As Set in Game* to keep the game's resolution).
-- **Mods** opens the Mods window. **Saves** and **Game Files** open the chosen game's folders.
+- **Radio** turns the radio on and off; ←/→ (or a click on a station's logo) tunes it. Each game keeps its station,
+  and the radio fades out when a game starts.
+- **Mods** opens the Mods window; a disc image of the original PC release dropped on its list restores from it. **Saves** and **Game Files** open the chosen game's folders.
 - **Updates** rebuilds every installed game from the newest commit of the app's branch; saves and settings are kept.
 
 Play starts the game in the launcher's own process, so macOS keeps Game Mode on. Each game's log is
 `~/Games/<X>Native/<GTA3|GTAVC|GTASA>.log`; the launcher's choices are kept in `~/Games/GTAClassics/launcher.plist`.
+
+## Crash log
+
+The launch window's **Crash Log** item ("Keep a crash log") is on unless you turn it off. When a game stops
+unexpectedly, a short log is saved in the data folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
+with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
+macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
+home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
+included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
+submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
 
 ## State
 
@@ -116,7 +146,11 @@ recomp/build_gtavc.sh "<Grand Theft Auto Vice City folder>"  # -> recomp/work/gt
 recomp/build_gtasa.sh "<GTA San Andreas folder>"             # -> recomp/work/gtasa
 ```
 
-`GTA3_RELINK=1` (GTA III) or `GTA_RELINK=1` (the others) rebuilds only the runtime and links again. See
+`GTA3_RELINK=1` (GTA III) or `GTA_RELINK=1` (the others) rebuilds only the runtime and links again.
+
+`recomp/setup/make_suite.sh <tag> gta3=<folder> vc=<folder> sa=<folder>` builds a drag-and-drop **GTA Classics** app
+and disk image instead: Set Up on a game's card (or the game's folder dropped on the app) imports that game from the
+player's own Steam copy, builds it on their Mac and returns to the launch window. See
 [recomp/README.md](recomp/README.md) for the recompiler and the test switches.
 
 ## Credits

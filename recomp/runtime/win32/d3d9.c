@@ -671,6 +671,13 @@ static float gta_wide2d(Dev9 *d, uint32_t prim, uint8_t *v, uint32_t st, uint32_
         if (VX(i_) < x0_) x0_ = VX(i_); if (VX(i_) > x1_) x1_ = VX(i_); if (VY(i_) < y0_) y0_ = VY(i_); if (VY(i_) > y1_) y1_ = VY(i_); } } while (0)
     for (uint32_t a = 0, b; a < nv; a = b) {   /* a line in this draw: pieces [a, b) */
         float x0, x1, y0, y1; b = a + k < nv ? a + k : nv; BOX(a, b, x0, x1, y0, y1);
+        if (x1 - x0 >= 0.95f * W && y1 - y0 >= 0.95f * H && d->tex[0] && !gta_frame3d) {   /* a whole-screen picture before any 3D in the
+            frame (a loading screen's art, a menu's background): filled across the wide screen in its own 4:3 shape (its top and
+            bottom off screen), the same every frame. (Told apart by the last frame's 3D, the loading screens between
+            missions, drawn between game frames, flicked between 4:3 and stretched.) */
+            for (uint32_t i = a; i < b; i++) VY(i) = H / 2 + (VY(i) - H / 2) / s;
+            continue;
+        }
         if (!menu && x1 - x0 >= 0.95f * W) continue;   /* the whole screen wide (fades, the cinema bars): as it is */
         if (menu) {
             if (x1 - x0 >= 0.95f * W) side = floorf(W * (1 - s) / 2);   /* a menu's picture: black beside it */
@@ -696,6 +703,28 @@ static float gta_wide2d(Dev9 *d, uint32_t prim, uint8_t *v, uint32_t st, uint32_
     #undef VZ
 }
 #endif
+#if defined(GTA3_EDITION)
+/* GTA III draws the radar's blips (CRadar::ShowRadarTrace: a coloured square in a black one) at their size in pixels, as
+ * made for 640 x 480: at today's sizes they shrank to specks (a 6-pixel square on a Retina screen; Vice City and San
+ * Andreas scale theirs). An untextured piece of 3-4 vertices, at most 16 pixels, in the radar's corner while
+ * in play: drawn at the screen's height over 480 times its size about its own middle, in its own shape (after the
+ * widescreen narrowing, which moved it with the radar). Returns whether v (a copy) was changed. */
+static int radar_trace(Dev9 *d, uint32_t fvf, uint8_t *v, uint32_t st, uint32_t nv, const uint8_t *orig)
+{
+    float W = (float)d->pp[0], H = (float)d->pp[1];
+    if ((fvf & 0xe) != 4 || nv < 3 || nv > 4 || d->tex[0] || d->rt != d->back || !gta_last3d || H < 600) return 0;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    for (uint32_t i = 0; i < nv; i++) { float x = *(const float *)(orig + (size_t)i * st), y = *(const float *)(orig + (size_t)i * st + 4);
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 - x0 > 16 || y1 - y0 > 16 || x1 - x0 < 1 || 0.5f * (x0 + x1) > 0.35f * W || 0.5f * (y0 + y1) < 0.55f * H) return 0;
+    float a0 = 1e30f, a1 = -1e30f, b0 = 1e30f, b1 = -1e30f;   /* where it is now (narrowed) */
+    for (uint32_t i = 0; i < nv; i++) { float x = *(float *)(v + (size_t)i * st), y = *(float *)(v + (size_t)i * st + 4);
+        if (x < a0) a0 = x; if (x > a1) a1 = x; if (y < b0) b0 = y; if (y > b1) b1 = y; }
+    float f = H / 480, cx = 0.5f * (a0 + a1), cy = 0.5f * (b0 + b1), fx = a1 > a0 ? f * (x1 - x0) / (a1 - a0) : f;
+    for (uint32_t i = 0; i < nv; i++) { float *px = (float *)(v + (size_t)i * st); px[0] = cx + (px[0] - cx) * fx; px[1] = cy + (px[1] - cy) * f; }
+    return 1;
+}
+#endif
 static void emit(Dev9 *d, uint32_t prim, uint32_t fvf, const uint8_t *v, uint32_t nv, const uint16_t *idx, uint32_t ni)
 {
     uint32_t st = fvf_stride(fvf);
@@ -711,6 +740,12 @@ static void emit(Dev9 *d, uint32_t prim, uint32_t fvf, const uint8_t *v, uint32_
             uint32_t *q = cmd_begin(DSR_CLEAR, 20 + 32); q[0] = 1; q[1] = 0xff000000u; q[2] = 0; q[3] = 0; q[4] = 2; memcpy(q + 5, r, 32); cmd_end();
         }
     } else if ((fvf & 0xe) != 4) gta_frame3d++;
+#ifdef GTA3_EDITION
+    if ((fvf & 0xe) == 4 && nv <= 4) {
+        if (!wv) { wv = malloc(vb); memcpy(wv, v, vb); }
+        if (radar_trace(d, fvf, wv, st, nv, v_raw)) v = wv;
+    }
+#endif
 #endif
     if (frame_log && (fvf & 0xe) == 4) {
         float x0 = 1e9f, x1 = -1e9f; for (uint32_t i = 0; i < nv; i++) { float x = *(const float *)(v + (size_t)i * st); if (x < x0) x0 = x; if (x > x1) x1 = x; }

@@ -1,6 +1,6 @@
 # Graphics options
 
-Every graphics setting can be chosen in the launch window's **Graphics Options** and changed in each game's own
+Every graphics setting can be chosen in the launch window's **Advanced Options** and changed in each game's own
 **Display Setup**. The launcher keeps each row for each game (all but Display and Notch, which are about the Mac). The launcher's choices are given to the game each time it starts (as environment
 variables, listed below); what is changed in the game lasts for that session.
 
@@ -20,6 +20,11 @@ variables, listed below); what is changed in the game lasts for that session.
 | Brightness | Display Setup | Display Setup | Display Setup | The game's gamma ramp, applied as the picture is shown |
 | Visual FX quality, MIP mapping | — | — | Advanced | The game's own |
 
+**Car lights at night.** GTA III and Vice City draw a see-through box, untextured and hard-edged, standing out from
+each lit head and tail light (CBrightLights); on today's screens they read as boxes in front of the lamps. They are
+left out here: the lamps' own lit textures and glows stay, as do the traffic lights' and sirens' bright lights.
+`GTA_CAR_LIGHT_BOXES=1` brings the boxes back.
+
 ## Widescreen
 
 The games were made for 4:3. Their own widescreen settings crop the top and bottom of the 4:3 view; this port keeps
@@ -30,7 +35,11 @@ the 4:3 view's height and widens it with the screen instead (Hor+), as ThirteenA
 - the aspect the aiming code uses is the screen's;
 - the HUD is drawn in its 4:3 shape: each piece stays at the left edge, the right edge or the middle, according to
   where the game put it; lines of text keep together; what spans the whole screen (fades, the cinema bars) is left as
-  it is. Menus and loading screens are shown 4:3 with black at the sides.
+  it is. GTA III's radar blips, drawn at a fixed size in pixels as for 640 × 480, are drawn at the
+  screen's height over 480 times that size (they had shrunk to specks at Retina sizes);
+- the menus are shown in a 4:3 frame in the middle; whole-screen pictures (the loading screens' art, the menus'
+  backgrounds) fill the wide screen in their own shape, their top and bottom a little off screen, the same on every
+  frame (the loading screens between missions used to flick between 4:3 and stretched).
 
 The launcher's **Widescreen** row picks the picture's shape: the display's own (a 16-inch MacBook Pro below its notch
 is 2056×1290, about 16:10), a true 16:9 (thin bars above and below on a 16:10 display) or 4:3. **HUD** picks corners
@@ -75,6 +84,11 @@ The fixed-function texture stages are drawn by shaders made for each combination
 and alpha test (Metal function constants), not by one shader that chooses them for every pixel: at Retina sizes that
 choosing was most of the GPU's time. Metal compiles each new combination the first time it is drawn and keeps it, so
 the first minutes after an update can hitch now and then.
+
+Every texture-stage operation the device reports is drawn, including MULTIPLYADD, LERP and the modulate-and-add
+pairs. Vice City and San Andreas paint their cars' reflections with MULTIPLYADD: the car's colour plus the reflection
+times the texture factor (a quarter in Vice City, about a tenth in San Andreas). Before that operation was drawn, the
+reflection replaced the paint and hid the car's colour. GTA III draws its reflections with other operations.
 
 What an M1 Pro holds at 4112×2658 with 4x antialiasing, 16x texture filtering and PS2 lighting, capped at 120, driving:
 
@@ -172,4 +186,5 @@ What the launcher sets (useful when starting a game binary by hand):
 | `GTA_FPS=<n>` | the frame cap (0 uncapped); above 30 the high frame rate fixes |
 | `GTA_LIGHTING=ps2\|pc` | PS2 lighting |
 | `DSR_ANISO=16\|4\|1` | texture filtering: anisotropic samples (1 off) |
+| `DSR_BRIGHTNESS=<percent>`, `DSR_CONTRAST=<percent>`, `DSR_SATURATION=<percent>`, `DSR_GAMMA=<g>` | the launcher's picture rows, applied as the frame is shown (0, 100, 100 and 1.0 as made; a higher gamma lifts the middle tones) |
 | `DS_DISPLAY=window\|fullscreen`, `DS_NOTCH=around\|below`, `DSR_VSYNC=1\|0` | the window |
