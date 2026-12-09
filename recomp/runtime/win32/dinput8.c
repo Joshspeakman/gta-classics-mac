@@ -43,6 +43,7 @@ void w32_di_key(int dik, int down)
     if (keys[dik] != v) { keys[dik] = v; enqueue(kbd, (uint32_t)dik, v); }
     pthread_mutex_unlock(&di_lock);
 }
+int w32_di_key_held(int dik) { return dik > 0 && dik < 256 && keys[dik]; }   /* (gta3_mode.c: a key held besides the pad) */
 void w32_di_mouse_move(int dx, int dy)
 {
     pthread_mutex_lock(&di_lock);

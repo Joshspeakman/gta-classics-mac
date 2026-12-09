@@ -51,9 +51,10 @@ static NSDictionary *game_config(void)
     NSData *d = [NSData dataWithContentsOfFile:p]; config_path = p;
     return d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
 }
+static NSString *home_dir(void) { const char *h = getenv("HOME"); return h && *h ? @(h) : NSHomeDirectory(); }   /* $HOME, as a suite's launch window reads it */
 static NSString *game_root(NSDictionary *cfg)
 {
-    return [[NSHomeDirectory() stringByAppendingPathComponent:@"Games"] stringByAppendingPathComponent:cfg[@"folder"]];
+    return [[home_dir() stringByAppendingPathComponent:@"Games"] stringByAppendingPathComponent:cfg[@"folder"]];
 }
 /* game.json's "inside": where the game sits in a store's wrapper that `here` may be (the Mac Steam releases of GTA III and
  * San Andreas: <game>.app/Contents/Resources/transgaming/c_drive/...); the folder holding the executable, or nil */
@@ -146,7 +147,7 @@ static NSString *package_in(NSString *folder, NSDictionary *cfg)   /* the packag
  * places in the home folder and other disks. game.json's "search" adds folder names to look for first. */
 static NSArray<NSString *> *search_roots(void)
 {
-    NSFileManager *fm = NSFileManager.defaultManager; NSString *home = NSHomeDirectory();
+    NSFileManager *fm = NSFileManager.defaultManager; NSString *home = home_dir();
     NSMutableArray *roots = [NSMutableArray array];
     NSString *steam = [home stringByAppendingPathComponent:@"Library/Application Support/Steam"];
     NSMutableOrderedSet *libs = [NSMutableOrderedSet orderedSetWithObject:steam];
@@ -526,7 +527,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
         NSTask *t = [NSTask new]; NSPipe *pipe = [NSPipe pipe];
         t.executableURL = [NSURL fileURLWithPath:[tools stringByAppendingPathComponent:@"python/bin/python3"]];
         t.arguments = @[[res stringByAppendingPathComponent:@"setup.py"], @"--game", game ?: @"", @"--root", root, @"--setup", res, @"--tools", tools, @"--config", config_path ?: [res stringByAppendingPathComponent:@"game.json"]];
-        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": NSHomeDirectory(), @"LANG": @"en_US.UTF-8"};
+        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": home_dir(), @"LANG": @"en_US.UTF-8"};
         t.standardOutput = pipe; t.standardError = [NSFileHandle fileHandleForWritingAtPath:@"/dev/null"];
         self->_task = t;
         __block NSMutableData *buf = [NSMutableData data]; __block NSString *lastError = nil; __block BOOL done = NO;
@@ -619,6 +620,97 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 - (void)applicationWillTerminate:(NSNotification *)n { if (_task.running) kill(-_task.processIdentifier, SIGTERM); }
 @end
 
+/* Headless setup (DS_SETUP_HEADLESS=1), for a suite's launch window that shows setup in its own style: no window; one JSON
+ * line per step on stdout. Finds the copy (DS_SETUP_FOLDER: that folder or package, else Search) and reports it
+ * ({"stage": "found", path, version, minutes}); with DS_SETUP_GO=1 it then builds it, passing setup.py's own lines on
+ * ({"stage", "pct", "text"}, "done" at the end). DS_SETUP_UPDATE=1 rebuilds the copy already set up. {"stage": "error",
+ * "text"} and a non-zero exit when it can't; SIGTERM stops the build too. */
+static pid_t headless_child;
+static void headless_term(int sig) { if (headless_child > 0) kill(-headless_child, SIGTERM); _exit(128 + sig); }
+static void say_json(NSDictionary *m)
+{
+    NSData *d = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil];
+    fwrite(d.bytes, 1, d.length, stdout); fputc('\n', stdout); fflush(stdout);
+}
+static int headless_fail(NSString *why) { say_json(@{@"stage": @"error", @"text": why ?: @"Setup stopped unexpectedly."}); return 2; }
+static int headless(NSDictionary *cfg)
+{
+    signal(SIGTERM, headless_term); signal(SIGINT, headless_term);
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = game_root(cfg), *game = nil, *problem = nil;
+    const char *given = getenv("DS_SETUP_FOLDER");
+    if (getenv("DS_SETUP_UPDATE") && [fm fileExistsAtPath:[[root stringByAppendingPathComponent:@"game-files"] stringByAppendingPathComponent:cfg[@"exe"]]]) game = @"";
+    else {
+        NSString *path = given && *given ? @(given) : nil;
+        if (!path) {                                                                /* Search, as the window's button */
+            say_json(@{@"stage": @"searching", @"text": @"Searching Steam, CrossOver and GOG folders, your home folder and other disks"});
+            volatile BOOL stop = NO;
+            NSArray *found = search_game(cfg, &stop);
+            NSArray *good = [found filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"version != nil"]];
+            if (!good.count)
+                return headless_fail(found.count ? [NSString stringWithFormat:@"Found %@, but: %@", [found[0][@"path"] stringByAbbreviatingWithTildeInPath], found[0][@"problem"]]
+                                                 : [NSString stringWithFormat:@"Couldn't find %@ on this Mac. Drop its folder on the window, or choose it.", cfg[@"name"]]);
+            path = good[0][@"path"];
+        }
+        BOOL dir = NO;
+        if (![fm fileExistsAtPath:path isDirectory:&dir]) return headless_fail(@"That folder isn't there any more.");
+        NSString *pkname = cfg[@"package"][@"name"];
+        NSString *pkg = !dir && cfg[@"package"] && ([path.lastPathComponent caseInsensitiveCompare:pkname] == NSOrderedSame || [path.pathExtension caseInsensitiveCompare:@"pkg"] == NSOrderedSame) ? path : nil;
+        if (!dir && !pkg) path = path.stringByDeletingLastPathComponent;
+        game = pkg ? nil : locate_game(path, cfg);
+        NSString *p = pkg ?: (game ? nil : package_in(path, cfg));
+        if (p) game = open_package(p, cfg, root, &problem);
+        if (!problem) problem = game ? check_game(game, cfg) : [NSString stringWithFormat:@"That folder doesn't have %@ in it.", cfg[@"exe"]];
+        if (problem) return headless_fail(problem);
+        say_json(@{@"stage": @"found", @"path": game, @"version": found_version(game, cfg) ?: @"", @"minutes": cfg[@"minutes"] ?: @8});
+        if (!getenv("DS_SETUP_GO")) return 0;
+    }
+    /* the build: the setup tools unpacked into the game's folder, then setup.py (as -runSetup:) */
+    say_json(@{@"stage": @"start", @"pct": @0, @"text": @"Getting ready"});
+    NSString *res = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"setup"];
+    NSString *tools = [root stringByAppendingPathComponent:@".setup/tools"], *mark = [tools stringByAppendingPathComponent:@".ok"];
+    if (![fm fileExistsAtPath:mark]) {
+        [fm removeItemAtPath:tools error:nil]; [fm createDirectoryAtPath:tools withIntermediateDirectories:YES attributes:nil error:nil];
+        NSTask *x = [NSTask new]; x.executableURL = [NSURL fileURLWithPath:@"/usr/bin/tar"];
+        x.arguments = @[@"-xf", [res stringByAppendingPathComponent:@"toolkit.tar.xz"], @"-C", tools];
+        NSError *e = nil; [x launchAndReturnError:&e]; if (!e) [x waitUntilExit];
+        if (e || x.terminationStatus) return headless_fail(@"Couldn't unpack the setup tools. Is your disk full?");
+        NSTask *q = [NSTask new]; q.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xattr"];
+        q.arguments = @[@"-r", @"-d", @"com.apple.quarantine", tools]; q.standardError = [NSFileHandle fileHandleWithNullDevice];
+        [q launchAndReturnError:nil]; [q waitUntilExit];
+        [@"" writeToFile:mark atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    }
+    NSString *py = [tools stringByAppendingPathComponent:@"python/bin/python3"], *pidf = [root stringByAppendingPathComponent:@".setup/setup.pid"];
+    pid_t old = (pid_t)[[NSString stringWithContentsOfFile:pidf encoding:NSUTF8StringEncoding error:nil] intValue];   /* one still running for this game: stopped first */
+    char oldpath[PROC_PIDPATHINFO_MAXSIZE] = "";
+    if (old > 1 && kill(old, 0) == 0 && proc_pidpath(old, oldpath, sizeof oldpath) > 0 && strcmp(oldpath, py.stringByResolvingSymlinksInPath.fileSystemRepresentation) == 0) {
+        kill(-old, SIGTERM); for (int k = 0; k < 50 && kill(old, 0) == 0; k++) usleep(100000);
+    }
+    NSTask *t = [NSTask new]; NSPipe *pipe = [NSPipe pipe];
+    t.executableURL = [NSURL fileURLWithPath:py];
+    t.arguments = @[[res stringByAppendingPathComponent:@"setup.py"], @"--game", game ?: @"", @"--root", root, @"--setup", res, @"--tools", tools, @"--config", config_path ?: [res stringByAppendingPathComponent:@"game.json"]];
+    t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": home_dir(), @"LANG": @"en_US.UTF-8"};
+    t.standardOutput = pipe; t.standardError = [NSFileHandle fileHandleWithNullDevice];
+    NSError *e = nil; [t launchAndReturnError:&e];
+    if (e) return headless_fail(@"Couldn't start the setup tools.");
+    headless_child = t.processIdentifier;
+    [[NSString stringWithFormat:@"%d", t.processIdentifier] writeToFile:pidf atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    BOOL done = NO, failed = NO; NSFileHandle *h = pipe.fileHandleForReading; NSMutableData *buf = [NSMutableData data];
+    for (NSData *d; (d = h.availableData).length; ) {
+        [buf appendData:d];
+        for (NSRange r; (r = [buf rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, buf.length)]).location != NSNotFound; ) {
+            NSData *line = [buf subdataWithRange:NSMakeRange(0, r.location)]; [buf replaceBytesInRange:NSMakeRange(0, r.location + 1) withBytes:NULL length:0];
+            NSDictionary *m = [NSJSONSerialization JSONObjectWithData:line options:0 error:nil]; if (![m isKindOfClass:NSDictionary.class]) continue;
+            if ([m[@"stage"] isEqual:@"done"]) done = YES;
+            if ([m[@"stage"] isEqual:@"error"]) failed = YES;
+            say_json(m);
+        }
+    }
+    [t waitUntilExit]; headless_child = 0;
+    if (done) return 0;
+    return failed ? 1 : headless_fail(nil);
+}
+
 /* Called from main() when the app is opened normally. Returns 1 with the three paths set once the game is ready; otherwise
  * it runs the setup window and never comes back (the app restarts into the launcher when setup is done). -1: not this kind
  * of build. */
@@ -626,6 +718,7 @@ int ds_easy_install(const char **exe, const char **game, const char **data)
 {
     NSDictionary *cfg = game_config();
     if (!cfg) return -1;
+    if (getenv("DS_SETUP_HEADLESS")) { @autoreleasepool { exit(headless(cfg)); } }   /* a suite's launch window shows setup itself */
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *root = game_root(cfg), *rc = [root stringByAppendingPathComponent:cfg[@"build_dir"] ?: @"recomp"];
     if (game_is_built(cfg)) {

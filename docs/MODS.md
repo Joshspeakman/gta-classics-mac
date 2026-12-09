@@ -19,8 +19,7 @@ itself is never changed. What an archive holds decides what kind of mod it is:
 ## San Andreas: restore from disc
 
 The Steam release of San Andreas (3.0) changed the game as first released in 2005. *Restore from Disc* in the Mods
-window (`recomp/tools/gta_restore.py`) reads your own original PC DVD (a disc image or the mounted disc; it needs
-`unshield`: `brew install unshield`) and makes a mod, *original-disc-content*, with:
+window (`recomp/tools/gta_restore.py`) reads your own original PC DVD and makes a mod, *original-disc-content*, with:
 
 - the radio stations as released (3.0 removed licensed songs from eight of them) and their track index;
 - the loading screens with the EAX and NVIDIA logos;
@@ -30,6 +29,12 @@ window (`recomp/tools/gta_restore.py`) reads your own original PC DVD (a disc im
 
 It also makes **original-disc-content-hot-coffee**, off until you switch it on: the 2005 scripts with the one byte
 that keeps the hidden girlfriend minigame switched off changed, as the 2005 PC mod did.
+
+The disc can be an image (`.iso`, `.img`, `.cdr`, `.dmg`) or the mounted DVD. Drop it on the app's icon, on the launch
+window or on San Andreas' Mods list, or press *Restore from Disc* and choose it. San Andreas has to be set up first; the
+Mods window opens and the restore starts (the radio alone is about a gigabyte, so it takes a few minutes). The
+drag-and-drop app carries everything it needs (its own `unshield` and Python); an app built with `install.sh` needs
+`brew install unshield`.
 
 GTA III and Vice City need nothing restored: the Steam copies (Vice City's Windows release) hold the discs' data
 unchanged, checked file by file. (The *Mac* Steam release of Vice City has the cut radio; this port uses the Windows

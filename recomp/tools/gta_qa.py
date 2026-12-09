@@ -57,6 +57,56 @@ def soak(game, hour_addr, weathers, first=(), laps=1):
              hold((hour_addr, (3 * k + 6) % 24)), 'tp:%.1f,%.1f,%.1f' % (x, y, z + 1.5)], 12, [])
             for k, (x, y, z) in enumerate(road_points(game) * laps)]
 
+def modern_plan(game):
+    """each step: its input held for a time with the player and camera traced (gta:state,<step>,<frames>), then let go"""
+    guns = {'gta3': 'GUNSGUNSGUNS', 'vc': 'THUGSTOOLS', 'sa': 'LXGIWYL'}[game]
+    steps = [('out of the car', ['key:70'], 4, [])] if game == 'vc' else [('Grove Street', ['leave', 'tp:2495,-1670,13.4'], 6, [])] if game == 'sa' else []
+    def step(k, name, inputs, secs, release=('pad:0,0,0,0,0',)):
+        return ('%d %s' % (k, name), list(inputs) + ['gta:state,%d,%d' % (k, int(secs * 60) + 30)], secs, list(release))
+    steps += [step(1, 'idle', [], 1, ()),
+        step(2, 'left stick left', ['pad:0,-1,0,0,0'], 1.5), step(3, 'left stick right', ['pad:0,1,0,0,0'], 1.5),
+        step(4, 'left stick back', ['pad:0,0,1,0,0'], 1.5), step(5, 'right stick right, idle', ['pad:0,0,0,1,0'], 0.6),
+        step(6, 'forward + right stick right', ['pad:0,0,-1,1,0'], 1.0), step(7, 'forward 3 s', ['pad:0,0,-1,0,0'], 3.0),
+        step(16, 'camera turned (right stick 0.4 s)', ['pad:0,0,0,1,0'], 0.4), step(17, 'left stick left 6 s (camera eases behind)', ['pad:0,-1,0,0,0'], 6.0),
+        ('guns', ['gta:guns' if game == 'sa' else 'cheat:' + guns], 3, [])] + [('next weapon %d' % n, ['pad:40,0,0,0,0', 'sleep:0.6', 'pad:0,0,0,0,0'], 0.6, []) for n in range(1, 3)] + [
+        step(18, 'gun: camera turned 90 (right stick)', ['pad:0,0,0,1,0'], 0.25), step(19, 'gun: fire (RT) standing, camera off to the side', ['pad:20,0,0,0,0'], 1.0),
+        step(8, 'gun: left stick left', ['pad:0,-1,0,0,0'], 1.5), step(9, 'gun: aim (LT) + left stick right', ['pad:10,1,0,0,0'], 1.5),
+        step(10, 'gun: fire (RT) + left stick left', ['pad:20,-1,0,0,0'], 1.0),
+        step(11, 'keyboard A (left)', ['hold:65,90'], 1.6, ()), step(12, 'keyboard S (back)', ['hold:83,90'], 1.6, ()),
+        step(13, 'mouse right, idle', ['rel:300,0'], 1.2, ()), step(14, 'keyboard W + mouse left', ['hold:87,90', 'rel:-300,0'], 1.6, ()),
+        step(15, 'settled', [], 1, ())]
+    return steps
+
+def pedal_plan(game):
+    """Modern's analog pedals: RT and LT held at part travel in a car; the car's memory dumped at each (the gas and brake
+    pedal floats found by comparing them) and its speed traced"""
+    veh = {'gta3': 'peek:952628,310', 'vc': 'peek:949d30,3a8', 'sa': 'peek:b64788,58c'}[game]
+    path = veh[5:]
+    steps = {'gta3': [('in the car', ['enter:' + path], 1, [])], 'vc': [('in the car', ['enter:' + path], 1, [])],
+             'sa': [('Grove Street', ['leave', 'gta:weather,0', 'tp:' + os.environ.get('QA_TP', '2495,-1670,13.4')], 8, []), ('a vehicle', ['gta:spawncar,' + os.environ.get('QA_SPAWN_MODEL', '0')], 3, []), ('in the car', ['enter:' + path], 1, [])]}[game]
+    steps += [('vehicle', [veh, 'gta:state,19,1'], 1.5, [])]
+    for k, v in ((20, 0.25), (21, 0.5), (22, 0.75), (23, 1.0)):   # from a stop, at the same place: the pedal and the speed
+        steps += [('RT %.2f' % v, ['tp:{pos}', 'sleep:0.4', 'gta:vspeed,0,40', 'sleep:1.6', 'pad:20,0,0,0,0,0,%.2f' % v, 'gta:state,%d,75' % k,
+                                   'sleep:0.8', 'dump:{veh},800,{out}/gas_%03d.bin' % int(v * 100), 'sleep:0.6', 'pad:0,0,0,0,0'], 0.2, [])]
+    for k, v in ((24, 0.5), (25, 1.0)):                             # moving, then braking
+        steps += [('LT %.2f' % v, ['tp:{pos}', 'sleep:0.4', 'gta:vspeed,0,40', 'sleep:1.2', 'gta:vspeed,0.35,15', 'sleep:0.3',
+                                   'pad:10,0,0,0,0,%.2f,0' % v, 'gta:state,%d,60' % k, 'sleep:0.3', 'dump:{veh},800,{out}/brake_%03d.bin' % int(v * 100),
+                                   'sleep:0.8', 'pad:0,0,0,0,0'], 0.2, [])]
+    steps += [('keyboard W + RT 0.25', ['tp:{pos}', 'sleep:0.4', 'gta:vspeed,0,40', 'sleep:1.6', 'pad:20,0,0,0,0,0,0.25', 'hold:87,70', 'gta:state,26,60',
+                                        'sleep:0.8', 'dump:{veh},800,{out}/gas_kbd.bin', 'sleep:0.4', 'pad:0,0,0,0,0'], 0.2, []),
+              ('A (nitrous) + RT 0.25', ['tp:{pos}', 'sleep:0.4', 'gta:vspeed,0,40', 'sleep:1.6', 'pad:22,0,0,0,0,0,0.25', 'gta:state,27,60',
+                                         'sleep:0.8', 'dump:{veh},800,{out}/gas_a.bin', 'sleep:0.4', 'pad:0,0,0,0,0'], 0.2, [])]
+    return steps
+
+def sa_aim_plan(game):
+    """San Andreas: aiming a pistol (LT = the right mouse button) standing, with the keyboard, with the stick"""
+    def step(k, name, inputs, secs, release=('pad:0,0,0,0,0',)):
+        return ('%d %s' % (k, name), list(inputs) + ['gta:state,%d,%d' % (k, int(secs * 60) + 30)], secs, list(release))
+    return [('Grove Street', ['leave', 'tp:2495,-1670,13.4'], 6, []), ('guns', ['gta:guns'], 3, []), ('a two-handed gun', ['weapon:' + os.environ.get('QA_WEAPON', '30')], 1, [])] + [
+        step(30, 'camera turned', ['pad:0,0,0,1,0'], 0.3), step(31, 'LT standing', ['pad:10,0,0,0,0'], 1.5),
+        step(32, 'LT + keyboard D', ['pad:10,0,0,0,0', 'hold:68,90'], 1.5), step(33, 'LT + stick right', ['pad:10,1,0,0,0'], 1.5),
+        step(34, 'LT + stick up', ['pad:10,0,-1,0,0'], 1.5), step(35, 'released', [], 1)]
+
 def hold(*pairs): return 'pin:' + ','.join('%x=%x' % p for p in pairs)
 def unhold(*addrs): return 'unpin:' + ','.join('%x' % a for a in addrs) + '\npoke:' + ','.join('%x=0' % a for a in addrs)   # and back to 0
 
@@ -201,6 +251,11 @@ PLANS = {
     'sa-fail': [('in the first mission', ['peek:b64788,540'], 3, []), ('on the bike', ['key:70'], 4, []),
                 ('wasted (mission failed)', ['gta:phealth,0'], 4, []), ('after', [], 6, []), ('respawned', [], 8, []),
                 ('wasted again', ['gta:phealth,0'], 4, []), ('after again', [], 10, [])],
+    # Modern on foot, measured (gta:state after each step: the player's facing, the camera's): the left stick and WASD move
+    # the player toward where they point, seen from the camera, turning him; the right stick and the mouse turn the camera
+    'gta3-modern': None, 'vc-modern': None, 'sa-modern': None,
+    'gta3-pedals': None, 'vc-pedals': None, 'sa-pedals': None,
+    'sa-aim2': None,
     # the car camera's memory while driving (TheCamera, two dumps a second apart: finding CCam::Source and friends)
     'vc-camdump': [('driving', ['gta:vspeed,0.35,240'], 2, []), ('dumped', ['dump:7e3690,800,{out}/cam1.bin'], 1, []), ('again', ['dump:7e3690,800,{out}/cam2.bin'], 1, [])],
     'gta3-camdump': [('driving', ['gta:vspeed,0.35,240'], 2, []), ('dumped', ['dump:70be38,800,{out}/cam1.bin'], 1, []), ('again', ['dump:70be38,800,{out}/cam2.bin'], 1, [])],
@@ -218,6 +273,10 @@ PLANS = {
                     (('night vision', 0xc30310), ('infrared', 0xc30311), ('grain', 0xc3030c), ('darkness filter', 0xc3031c), ('CCTV', 0xc3031d))],
     # the start as a player has it (with --movies "a,b": the intro movies skipped that many seconds in), into play
     'gta3-start': [('in play after the intro movies', [], 3, [])],
+    'vc-blip': [('start', [], 3, ['framelog']), ('later', [], 2, [])],   # the radar at the start (its draws in the frame log)
+    'gta3-melee': [('1 fists: idle', ['gta:state,1,60'], 1, []), ('2 fists: aim (LT) + left stick right', ['pad:10,1,0,0,0', 'gta:state,2,120'], 2, ['pad:0,0,0,0,0']),
+                   ('3 fists: LT + left stick back', ['pad:10,0,1,0,0', 'gta:state,3,120'], 2, ['pad:0,0,0,0,0'])],   # Modern: a melee weapon keeps the PS2 movement while LT is held
+    'gta3-blip': [('start', [], 2, []), ('in the car', ['enter:'], 6, ['framelog']), ('later', [], 3, [])],   # the first mission's radar blip (the hideout), its draws in the frame log
     'sa-start': [('in play after the intro movies', [], 3, [])],
     # GTA III's and Vice City's soaks: places from their own maps (road_points)
     'gta3-soak': soak('gta3', 0x96e0df, [0, 1, 2, 3]),
@@ -232,6 +291,30 @@ PLANS = {
         ('Bayside', 5, 13, '-2500,2350,5'), ('Bone County', 17, 14, '-200,1200,20'), ('Las Venturas strip', 11, 20, '2040,1340,11'),
         ('LV airport', 10, 0, '1477,1500,11'), ('Verdant Meadows', 18, 15, '410,2500,17'), ('Las Barrancas', 19, 12, '-780,1550,27'),
         ('back to Grove Street', 0, 16, '2495,-1670,14')]],
+    # the repository's pictures (README, media/): clear weather, the help text gone, places spread over each map
+    'gta3-media': [('place %d' % k, ['gta:phealth,100', 'gta:weather,0', hold((0x96e0df, h)), 'tp:%.1f,%.1f,%.1f' % (x, y, z + 1.5)], 14, [])
+                   for k, ((x, y, z), h) in enumerate(zip(road_points('gta3', 10), [12, 17, 9, 15, 18, 11, 16, 13, 19, 10]))],
+    'vc-media': [('out of the car', ['key:70'], 4, [])] + [('place %d' % k, ['gta:phealth,100', 'gta:weather,0', hold((0xa0fb75, h)), 'tp:%.1f,%.1f,%.1f' % (x, y, z + 1.5)], 14, [])
+                   for k, ((x, y, z), h) in enumerate(zip(road_points('vc', 10), [18, 12, 17, 9, 15, 19, 11, 16, 13, 10]))],
+    'sa-media': [('on foot', ['leave'], 2, [])] + [(name, ['gta:weather,0', hold((SA_HOUR, h)), 'tp:%s' % xyz], 14, []) for name, h, xyz in [
+        ('Grove Street', 18, '2495,-1670,14'), ('downtown LS', 12, '1480,-1730,14'), ('Santa Maria', 17, '370,-1900,8'),
+        ('Vinewood', 19, '1380,-930,35'), ('Mount Chiliad', 13, '-2330,-1630,484'), ('San Fierro downtown', 11, '-1980,620,35'),
+        ('Bayside', 16, '-2500,2350,5'), ('Las Venturas strip', 21, '2040,1340,11'), ('Las Barrancas', 18, '-780,1550,27')]],
+    # the same from a vehicle (the camera behind it): each place, then a few seconds under way (San Andreas: the BMX CJ starts on)
+    'gta3-media2': [('in the car', ['enter:'], 4, [])] + [x for k, ((px, py, pz), h) in enumerate(zip([p for p in road_points('gta3', 14) if p[2] > 3][:8], [12, 17, 9, 15, 18, 11, 16, 13]))
+                   for x in [('place %d' % k, ['gta:vhealth,1000', 'gta:weather,0', hold((0x96e0df, h)), 'tp:%.1f,%.1f,%.1f' % (px, py, pz + 2)], 9, []),
+                             ('place %d driving' % k, ['gta:vspeed,0.45,150'], 2, [])]],
+    'sa-media2': [('on the BMX', [], 2, [])] + [x for k, (name, h, xyz) in enumerate([
+        ('Grove Street', 18, '2480,-1660,13.5'), ('downtown LS', 12, '1480,-1730,14'), ('Santa Maria', 17, '370,-1900,8'),
+        ('Vinewood', 19, '1380,-930,35'), ('San Fierro downtown', 11, '-1980,620,35'), ('Bayside', 16, '-2500,2350,5'),
+        ('Las Venturas strip', 21, '2040,1340,11'), ('desert road', 18, '-780,1550,27')])
+                   for x in [(name, ['gta:vhealth,1000', 'gta:phealth,100', 'cheat:ASNAEB', 'gta:weather,0', hold((SA_HOUR, h)), 'tp:%s' % xyz], 9, []),
+                             (name + ' riding', ['gta:vspeed,0.3,150'], 2, [])]],
+    # San Andreas on foot, the camera raised to the horizon (right stick) before each shot
+    'sa-media3': [x for name, h, xyz in [('Grove Street', 18, '2495,-1670,14'), ('Santa Maria', 17, '370,-1900,8'), ('Mount Chiliad', 16, '-2330,-1630,484'),
+                                         ('downtown LS', 12, '1480,-1730,14'), ('Las Venturas strip', 21, '2040,1340,11'), ('Vinewood', 19, '1380,-930,35')]
+                  for x in [(name, ['gta:phealth,100', 'cheat:ASNAEB', 'gta:weather,0', hold((SA_HOUR, h)), 'tp:%s' % xyz], 9, []),
+                            (name + ' looking up', ['pad:0,0,0,0,-0.18'], 0.5, ['pad:0,0,0,0,0']), (name + ' looking up more', ['pad:0,0,0,0,-0.18'], 0.5, ['pad:0,0,0,0,0'])]],
     # finding the weather: memory around the clock before and after a weather cheat
     'vc-weather-find': [('before', ['dump:a0e000,3000,{out}/before.bin'], 2, []), ('rain', ['cheat:CATSANDDOGS'], 3, ['dump:a0e000,3000,{out}/after.bin'])],
     'gta3-weather-find': [('before', ['dump:96c000,4000,{out}/before.bin'], 2, []), ('rain', ['cheat:ILOVESCOTLAND'], 3, ['dump:96c000,4000,{out}/after.bin'])],
@@ -279,6 +362,7 @@ def main():
     ap.add_argument('--movies', default=None, help='play the intro movies, skipping the nth that many seconds in: "0.5,3" (DS_MOVIE_SKIP)')
     ap.add_argument('--no-shots', action='store_true', help='no screenshots (they stall the renderer: hitch measurements)')
     a = ap.parse_args()
+    if PLANS.get(a.plan, 0) is None: PLANS[a.plan] = pedal_plan(a.game) if a.plan.endswith('-pedals') else sa_aim_plan(a.game) if a.plan == 'sa-aim2' else modern_plan(a.game)
     g = GAMES[a.game]; out = os.path.abspath(a.out or os.path.join(WORK, 'qa', a.game + '-' + a.plan))
     shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
     data = os.path.join(out, 'data'); os.makedirs(data); cmd = os.path.join(out, 'cmd.txt'); open(cmd, 'w').close()
@@ -298,15 +382,64 @@ def main():
         for l in lines:
             if l == 'framelog':                       # this frame's draws into game.log (D3D9_FRAMELOG_FILE: once, as the file appears)
                 open(os.path.join(out, 'framelog.go'), 'w').close(); continue
-            if l.startswith('cheat:'):               # a cheat: its letters as key presses, held a few frames each, 0.3 s apart (the host reads the file every 15 frames)
+            if l.startswith('enter:'):               # into the nearest vehicle that isn't a bicycle (F), until the state says so (4 tries)
+                for _ in range(4):
+                    with open(cmd, 'a') as f: f.write('gta:state,98,1\n')
+                    time.sleep(1.5)
+                    st = re.findall(r'gta: state \[98\] .* veh ([0-9a-f]{8}) kind (-?\d+)', open(os.path.join(out, 'game.log'), errors='replace').read())
+                    if st and int(st[-1][0], 16) and st[-1][1] != '10': break
+                    with open(cmd, 'a') as f: f.write('hold:70,20\n')
+                    time.sleep(6)
+                continue
+            if l.startswith('weapon:'):              # weapon:<type>: next weapon (LB) tapped until that one is in hand (the state's wep)
+                for _ in range(12):
+                    with open(cmd, 'a') as f: f.write('gta:state,96,1\n')
+                    time.sleep(1.0)
+                    st = re.findall(r'gta: state \[96\] .* wep (-?\d+)', open(os.path.join(out, 'game.log'), errors='replace').read())
+                    if st and st[-1] == l[7:]: break
+                    with open(cmd, 'a') as f: f.write('pad:40,0,0,0,0\n')
+                    time.sleep(0.5)
+                    with open(cmd, 'a') as f: f.write('pad:0,0,0,0,0\n')
+                    time.sleep(0.6)
+                continue
+            if l == 'leave':                         # out of a vehicle (the start puts CJ on the BMX), until the state says so
+                for _ in range(3):
+                    with open(cmd, 'a') as f: f.write('gta:state,97,1\n')
+                    time.sleep(1.5)
+                    st = re.findall(r'gta: state \[97\] .* kind (-?\d+)', open(os.path.join(out, 'game.log'), errors='replace').read())
+                    if st and st[-1] == '-1': break
+                    with open(cmd, 'a') as f: f.write('hold:70,20\n')
+                    time.sleep(4)
+                continue
+            if l.startswith('sleep:'):               # a pause between commands (quick taps)
+                time.sleep(float(l[6:])); continue
+            if l.startswith('cheat:'):               # a cheat: its letters as key presses, held a few frames each, 0.6 s apart (the host reads the file every 15 frames: two in one read would land together)
                 for ch in l[6:].upper():
                     with open(cmd, 'a') as f: f.write('key:%d\n' % ord(ch))
-                    time.sleep(0.3)
+                    time.sleep(0.6)
             else:
+                if '{pos}' in l:                     # where the first traced state put the player (gta:state,19): back there
+                    for _ in range(20):
+                        if re.search(r'gta: state \[19\]', open(os.path.join(out, 'game.log'), errors='replace').read()): break
+                        time.sleep(0.25)
+                    st = re.findall(r'gta: state \[19\] f\d+ [\w ]+? at ([-\d.]+) ([-\d.]+) ([-\d.]+)', open(os.path.join(out, 'game.log'), errors='replace').read())
+                    l = l.replace('{pos}', '%s,%s,%.2f' % (st[0][0], st[0][1], float(st[0][2]) + 0.6) if st else '0,0,0')
+                if '{veh}' in l:                     # the player's vehicle, as the last state line gave it
+                    vs = re.findall(r'gta: state \[\d+\] .* veh ([0-9a-f]{8}) kind', open(os.path.join(out, 'game.log'), errors='replace').read())
+                    vs = [v for v in vs if int(v, 16)]
+                    l = l.replace('{veh}', vs[-1] if vs else '0')
+                if l.startswith('dump:'): l = l.replace('{out}', os.environ.get('QA_DUMP_DIR', out))   # (the host's dump path stops at a space)
                 with open(cmd, 'a') as f: f.write(l.replace('{out}', out) + '\n')
-    for t, c in INTRO[a.game]:
+    steps = list(INTRO[a.game])
+    for k, ts in enumerate(x for x in os.environ.get('QA_INTRO_SHOTS', '').split(',') if x):   # QA_INTRO_SHOTS=<s>,...: shots during the intro (menus, loading screens)
+        steps.append((float(ts), 'shot:' + os.path.join(out, 'intro_%02d_%ss.png' % (k, ts))))
+    for t, c in sorted(steps, key=lambda x: x[0]):
         at(t + late)
         if c: send(c)
+    for n in range(120):                              # the game behind (a slow machine): wait for the player to be there,
+        send('gta:state,0,1'); time.sleep(1)          # Return now and then (a press the menus missed; skips the cutscene)
+        if re.search(r'gta: state \[0\].* ctl 0 ', open(os.path.join(out, 'game.log'), errors='replace').read()): break   # (controls the player's)
+        if n % 6 == 5: send('key:13')
     shots = []; t = time.time() - t0
     for k, (name, before, wait, after) in enumerate(PLANS[a.plan]):
         send(*before); t += wait; at(t)

@@ -13,7 +13,8 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"   # what the
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; S="$HERE/setup"; GJ="$(cd "$(dirname "${GAME_JSON:-$S/game.json}")" && pwd)/$(basename "${GAME_JSON:-$S/game.json}")"; GAME="$(cd "${1:?usage: make_release.sh <game folder> <tag>}" && pwd)"; TAG="${2:?tag}"
 j() { python3 -c 'import json,os,sys; v=json.load(open(sys.argv[1])); v=v.get(sys.argv[2],sys.argv[3] if len(sys.argv)>3 else ""); x=lambda s: os.path.expandvars(s) if isinstance(s,str) else s; print(" ".join(map(str,map(x,v))) if isinstance(v,list) else x(v))' "$GJ" "$@"; }   # $DEPS, $HOME... in values are filled in
 NAME="$(j name)"; BIN="$(j binary)"; SLUG="${NAME// /-}"; OUTREL="$(j out work/full)"
-REPO_NAME="$(basename "$ROOT")"; B="$HOME/ProjectBuilds/$REPO_NAME"; REL="$B/release"; mkdir -p "$REL" "$B/recomp/work"
+REPO_NAME="$(basename "$ROOT")"; B="$HOME/ProjectBuilds/$REPO_NAME"; [ -L "$ROOT/build" ] && B="$(cd "$(dirname "$(readlink "$ROOT/build")")" && pwd)"   # (where the build folder is linked to)
+REL="$B/release"; mkdir -p "$REL" "$B/recomp/work"
 [ -e "$HERE/work" ] || { ln -s "$B/recomp/work" "$HERE/work"; C="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)"; grep -qxF recomp/work "$C/info/exclude" || echo recomp/work >> "$C/info/exclude"; }
 if [ -L "$HERE/.venv" ] && [ ! -e "$HERE/.venv" ]; then rm -f "${HERE:?}/.venv"; fi   # a link left dangling by a moved build folder
 [ -x "$HERE/.venv/bin/python" ] || { python3 -m venv "$HERE/.venv"; "$HERE/.venv/bin/pip" install -q capstone==5.0.7 unicorn==2.1.4; }
@@ -90,7 +91,9 @@ cat > "$A/Contents/Info.plist" <<PLIST
   <key>GCSupportsGameMode</key><true/><key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string><key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>$(j local_network)</string>
   <key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Game Folder</string><key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.folder</string></array></dict></array>
+    <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.folder</string><string>public.volume</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Original Disc Image</string><key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.iso-image</string><string>public.disk-image</string><string>com.apple.disk-image</string><string>com.apple.disk-image-udif</string><string>com.apple.disk-image-cdr</string></array></dict></array>
 </dict></plist>
 PLIST
 python3 "$S/check_release.py" "$A" "$GAME" "$GJ"

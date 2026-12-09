@@ -9,11 +9,16 @@
   "local_network": "The games don't use your local network.",
   "launcher": [
     "host/classics_launcher.m",
-    "host/classics_mods.m"
+    "host/classics_mods.m",
+    "host/classics_radio.m"
   ],
   "launcher_frameworks": [
     "Cocoa",
-    "Metal"
+    "Metal",
+    "GameController",
+    "QuartzCore",
+    "AVFoundation",
+    "AudioToolbox"
   ],
   "resources": [
     "tools/gta_restore.py"

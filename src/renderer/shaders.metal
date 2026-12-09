@@ -263,7 +263,7 @@ fragment ZUOut fs_zupload(POut in [[stage_in]], texture2d<float> z [[texture(0)]
 }
 constant float bayer4[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 fragment float4 fs_present(POut in [[stage_in]], texture2d<float> src [[texture(0)]], texture1d<float> lut [[texture(1)]], sampler s [[sampler(0)]],
-                           constant uint4 &pm [[buffer(0)]])
+                           constant uint4 &pm [[buffer(0)]], constant float4 &adj [[buffer(1)]])
 {
     float3 c = src.sample(s, in.uv).rgb;
     if (pm.x) {   // a 16-bit screen (R5G6B5): each colour to 5, 6, 5 bits with a 4x4 ordered dither in the game's pixels
@@ -273,7 +273,13 @@ fragment float4 fs_present(POut in [[stage_in]], texture2d<float> src [[texture(
         c = clamp(floor(saturate(c) * q + 0.5 + d), 0.0, q) / q;
     }
     uint3 i = uint3(saturate(c) * 255.0 + 0.5);
-    return float4(lut.read(i.r).r, lut.read(i.g).g, lut.read(i.b).b, 1);
+    float3 o = float3(lut.read(i.r).r, lut.read(i.g).g, lut.read(i.b).b);
+    // the picture's adjustments (DSR_BRIGHTNESS etc.): adj = (brightness offset, contrast, saturation, 1 / gamma)
+    o = pow(o, float3(adj.w));
+    o = (o - 0.5) * adj.y + 0.5 + adj.x;
+    float l = dot(o, float3(0.2126, 0.7152, 0.0722));
+    o = mix(float3(l), o, adj.z);
+    return float4(saturate(o), 1);
 }
 
 // The PS2's radiosity (DSR_GLOW): g = (limit, strength, source texel w, h)

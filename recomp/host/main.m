@@ -192,7 +192,7 @@ static void *render_thread(void *arg)
 // path as real input. Coordinates are in the game's current display mode.
 typedef struct { uint32_t frame; double at; char kind[8]; int x, y; char path[512]; } Act;   // at > 0: seconds from start
 static struct { uint32_t addr; uint8_t v; } holds[64]; static int nholds;
-static volatile int fake_pad_set; static uint32_t fake_pad[1]; static float fake_pad_ax[4];   /* "pad:buttons(hex),lx,ly,rx,ry" */   /* "pin:" (DS_CMDFILE): bytes kept in game memory */
+static volatile int fake_pad_set; static uint32_t fake_pad[1]; static float fake_pad_ax[6];   /* "pad:buttons(hex),lx,ly,rx,ry[,lt,rt]" */   /* "pin:" (DS_CMDFILE): bytes kept in game memory */
 static Act acts[2048]; static int nacts;
 static double vcur_x, vcur_y;          // virtual cursor in game (display mode) pixels
 static void post(uint32_t msg, uint32_t wp, uint32_t lp);
@@ -310,8 +310,9 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             }
             fprintf(stderr, "host: %s %s\n", a->kind, a->path);
         }
-        else if (!strcmp(a->kind, "pad") && fno == a->frame) {   /* pad:buttons(hex),lx,ly,rx,ry: the test controller from now on */
-            unsigned bb = 0; float v[4] = {0, 0, 0, 0}; sscanf(a->path, "%x,%f,%f,%f,%f", &bb, &v[0], &v[1], &v[2], &v[3]);
+        else if (!strcmp(a->kind, "pad") && fno == a->frame) {   /* pad:buttons(hex),lx,ly,rx,ry[,lt,rt]: the test controller from now on
+                                                                     (the triggers' travel 0..1; left out: as their buttons) */
+            unsigned bb = 0; float v[6] = {0, 0, 0, 0, -1, -1}; sscanf(a->path, "%x,%f,%f,%f,%f,%f,%f", &bb, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
             fake_pad[0] = bb; memcpy(fake_pad_ax, v, sizeof v); fake_pad_set = 1;
         }
 #ifdef GTA_EDITION
@@ -689,8 +690,10 @@ __attribute__((visibility("default"), used)) void gta_movie_close(void)   /* the
  * accelerate, 3 jump / brake, 4 enter / exit, 5-8 L2 R2 L1 R1, 9 camera, 10 horn, 11 look behind, 13-16 the D-pad):
  * B A X Y, then LT RT LB RB, View, L3, R3, D-pad up right down left. Menu is Esc (the pause menu, which the PC versions
  * can't put on a pad button). Axes: the left stick, and the right stick as both Z/Rz and Rx/Ry; the triggers are buttons
- * only (an axis would rest at one end, read as a stick held over). */
+ * only (an axis would rest at one end, read as a stick held over), their travel passed on beside (gta_pad_triggers:
+ * Modern's accelerator and brake, as far as they are pressed). */
 void w32_di_pad(int connected, const float ax[6], uint32_t buttons, int pov);
+void gta_pad_triggers(float lt, float rt);   /* gta3_mode.c: the triggers' travel (Modern: the accelerator and brake) */
 static void gta_pad_key(int vk, int down) { for (uint16_t k = 0; k < 128; k++) if (keymap[k].vk == vk) { key_event(k, down, 0); return; } }
 static void gta_pad_start(void)
 {
@@ -700,7 +703,7 @@ static void gta_pad_start(void)
     dispatch_source_set_event_handler(t, ^{
         static int menu_was;
         GCController *gc = GCController.current ?: GCController.controllers.firstObject; GCExtendedGamepad *g = gc.extendedGamepad;
-        float ax[6] = {0, 0, 0, 0, 0, 0}; uint32_t b = 0; int pov = -1, menu = 0;
+        float ax[6] = {0, 0, 0, 0, 0, 0}, lt = 0, rt = 0; uint32_t b = 0; int pov = -1, menu = 0;
         if (g && NSApp.active) {
             ax[0] = g.leftThumbstick.xAxis.value; ax[1] = -g.leftThumbstick.yAxis.value;
             ax[2] = ax[3] = g.rightThumbstick.xAxis.value; ax[5] = ax[4] = -g.rightThumbstick.yAxis.value;   /* the right stick as Z/Rz and Rx/Ry
@@ -710,7 +713,7 @@ static void gta_pad_start(void)
             for (int k = 0; k < 11; k++) if (in[k].pressed) b |= 1u << k;
             if (g.dpad.up.pressed) b |= 1u << 12; if (g.dpad.right.pressed) b |= 1u << 13;
             if (g.dpad.down.pressed) b |= 1u << 14; if (g.dpad.left.pressed) b |= 1u << 15;
-            menu = g.buttonMenu.pressed;
+            menu = g.buttonMenu.pressed; lt = g.leftTrigger.value; rt = g.rightTrigger.value;
         }
         int connected = g != nil;
         if (test_mode && getenv("GTA_FAKE_PAD")) {   /* development: GTA_FAKE_PAD="frame:buttons(hex):lx:ly[:rx:ry];..." a pad from the start, its state by presented frame */
@@ -718,13 +721,16 @@ static void gta_pad_start(void)
             static double t0; if (!t0) t0 = CACurrentMediaTime(); double secs = CACurrentMediaTime() - t0;   /* "@seconds" steps: by time */
             connected = 1; memset(ax, 0, sizeof ax); b = 0;
             char *e = strdup(getenv("GTA_FAKE_PAD")), *save, *tok = strtok_r(e, ";", &save);
-            while (tok) { double at; unsigned bb; float lx, ly, rx = 0, ry = 0; int n = sscanf(tok + (tok[0] == '@'), "%lf:%x:%f:%f:%f:%f", &at, &bb, &lx, &ly, &rx, &ry);   /* (+ :rx:ry) */
-                          if (n >= 4 && (tok[0] == '@' ? secs >= at : now >= at)) { b = bb; ax[0] = lx; ax[1] = ly; ax[2] = ax[3] = rx; ax[5] = ax[4] = ry; } tok = strtok_r(0, ";", &save); }
+            while (tok) { double at; unsigned bb; float lx, ly, rx = 0, ry = 0, tl = -1, tr = -1; int n = sscanf(tok + (tok[0] == '@'), "%lf:%x:%f:%f:%f:%f:%f:%f", &at, &bb, &lx, &ly, &rx, &ry, &tl, &tr);   /* (+ :rx:ry[:lt:rt]) */
+                          if (n >= 4 && (tok[0] == '@' ? secs >= at : now >= at)) { b = bb; ax[0] = lx; ax[1] = ly; ax[2] = ax[3] = rx; ax[5] = ax[4] = ry;
+                                                                                   lt = tl >= 0 ? tl : (b >> 4) & 1; rt = tr >= 0 ? tr : (b >> 5) & 1; } tok = strtok_r(0, ";", &save); }
             free(e);
         }
         if (test_mode && fake_pad_set) { connected = 1; memset(ax, 0, sizeof ax); b = fake_pad[0];   /* "pad:" (DS_CMDFILE) */
-                                         ax[0] = fake_pad_ax[0]; ax[1] = fake_pad_ax[1]; ax[2] = ax[3] = fake_pad_ax[2]; ax[5] = ax[4] = fake_pad_ax[3]; }
-        w32_di_pad(connected, ax, b, pov);
+                                         ax[0] = fake_pad_ax[0]; ax[1] = fake_pad_ax[1]; ax[2] = ax[3] = fake_pad_ax[2]; ax[5] = ax[4] = fake_pad_ax[3];
+                                         lt = fake_pad_ax[4] >= 0 ? fake_pad_ax[4] : (b >> 4) & 1; rt = fake_pad_ax[5] >= 0 ? fake_pad_ax[5] : (b >> 5) & 1;
+                                         if (lt > 0.03f) b |= 1u << 4; if (rt > 0.03f) b |= 1u << 5; }
+        gta_pad_triggers(lt, rt); w32_di_pad(connected, ax, b, pov);
         if (menu != menu_was) { gta_pad_key(0x1b, menu); menu_was = menu; }
     });
     dispatch_resume(t);
@@ -896,7 +902,7 @@ static void type_text(NSString *text)
 /* After a crash: say so, and offer the report (not in test mode). In the sandbox (Delta Force) Finder can't be asked to
  * show it; the next start, before the sandbox, offers it again. */
 static int sandboxed;
-static void show_report_alert(NSString *title, NSString *path)
+static void show_report_alert_plain(NSString *title, NSString *path)
 {
     NSAlert *al = [NSAlert new]; al.alertStyle = NSAlertStyleWarning; al.messageText = title;
     al.informativeText = [NSString stringWithFormat:@"A report was saved:\n%@\n\nIt says what the game was doing, so the problem can be found and fixed.%@", path,
@@ -906,13 +912,17 @@ static void show_report_alert(NSString *title, NSString *path)
     [NSApp activateIgnoringOtherApps:YES];
     if ([al runModal] == NSAlertFirstButtonReturn) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
 }
+#define CRASHLOG_GAME @DS2_TITLE
+#define CRASHLOG_REPO @"Joshspeakman/gta-classics-mac"
+#define CRASHLOG_OPTIONS @[@"display", @"notch", @"resolution", @"vsync", @"fps", @"wide", @"aa"]
+#include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */
 static void *game_thread(void *arg)
 {
     (void)arg; char msg[256];
     uint32_t code = w32_run(msg, sizeof msg);
     fprintf(stderr, "host: game ended: %s\n", msg);
     game_running = 0;
-    const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : 0;
+    const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : crashlog_unreported(msg);
     NSString *path = rp ? @(rp) : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         capture(0);
@@ -1042,6 +1052,29 @@ static void display_awake(void)
     update();
 }
 
+/* Quick exit from a controller (with Command-Q and the game's own Quit menu): View + Menu held for 1.5 s quits, from
+ * any controller, in any game or menu. DS_QA_QUIT=hold (development) holds it 3 s after start. */
+static void quick_exit_watch(void)
+{
+    static dispatch_source_t t; static double since; static int qa = -1;
+    if (t) return;
+    if (qa < 0) qa = getenv("DS_QA_QUIT") && !strcmp(getenv("DS_QA_QUIT"), "hold");
+    double start = CACurrentMediaTime();
+    t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(t, DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(t, ^{
+        int held = qa && CACurrentMediaTime() - start >= 3;
+        for (GCController *c in GCController.controllers) {
+            GCExtendedGamepad *g = c.extendedGamepad;
+            if (g && g.buttonMenu.pressed && g.buttonOptions.pressed) held = 1;
+        }
+        if (!held) { since = 0; return; }
+        if (!since) since = CACurrentMediaTime();
+        else if (CACurrentMediaTime() - since >= 1.5) { fprintf(stderr, "host: quick exit (View + Menu held)\n"); [NSApp terminate:nil]; }
+    });
+    dispatch_resume(t);
+}
+
 int main(int argc, char **argv)
 {
     if (getenv("DS_LOG_FILE")) setvbuf(stderr, NULL, _IOLBF, 0);   /* a launcher sent stderr to the log: keep lines on a kill */
@@ -1091,7 +1124,7 @@ int main(int argc, char **argv)
 #endif
             }
         }
-        w32_crash_init(data, DS_BUILD); w32_crash_thread("macOS UI thread");
+        w32_crash_init(data, DS_BUILD); crashlog_init(data); w32_crash_thread("macOS UI thread");
         { void w32_registry_install(const char *); w32_registry_install(data); }   /* values the game's installer would have written */
         NSSetUncaughtExceptionHandler(on_objc_exception);
 #if !defined(DF_EDITION) && !defined(GTA_EDITION)
@@ -1101,7 +1134,7 @@ int main(int argc, char **argv)
         if (test_mode) parse_script();
         if (!test_mode && !windowed() && getenv("DS_NATIVE_PANEL") && atoi(getenv("DS_NATIVE_PANEL")) > 0) native_panel();
 
-        [NSApplication sharedApplication]; [NSApp setActivationPolicy:test_mode ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+        [NSApplication sharedApplication]; [NSApp setActivationPolicy:test_mode ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular]; quick_exit_watch();
         AppDelegate *del = [AppDelegate new]; NSApp.delegate = del;
         NSMenu *bar = [NSMenu new], *appm = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; it.submenu = appm; [bar addItem:it];
         [appm addItemWithTitle:@"Quit " DS2_TITLE action:@selector(terminate:) keyEquivalent:@"q"]; NSApp.mainMenu = bar;

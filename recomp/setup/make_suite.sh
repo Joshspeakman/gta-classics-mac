@@ -11,7 +11,8 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; S="$HE
 TAG="${1:?usage: make_suite.sh <version tag> <id>=<game folder> ...}"; shift
 j() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); v=v.get(sys.argv[2],sys.argv[3] if len(sys.argv)>3 else ""); print(" ".join(map(str,v)) if isinstance(v,list) else v)' "$SJ" "$@"; }
 NAME="$(j name)"; BIN="$(j binary)"; SLUG="${NAME// /-}"
-REPO_NAME="$(basename "$ROOT")"; REL="$HOME/ProjectBuilds/$REPO_NAME/release"; mkdir -p "$REL"
+REPO_NAME="$(basename "$ROOT")"; B="$HOME/ProjectBuilds/$REPO_NAME"; [ -L "$ROOT/build" ] && B="$(cd "$ROOT/build/.." && cd "$(dirname "$(readlink "$ROOT/build")")" && pwd)"   # (where the build folder is linked to)
+REL="$B/release"; mkdir -p "$REL"
 IDS="$(python3 -c 'import json,sys; print(" ".join(g["json"][:-5] for g in json.load(open(sys.argv[1]))["games"]))' "$SJ")"
 declare -a FOLDERS=()
 for id in $IDS; do
@@ -51,7 +52,9 @@ cat > "$A/Contents/Info.plist" <<PLIST
   <key>GCSupportsGameMode</key><true/><key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string><key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>$(j local_network)</string>
   <key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Game Folder</string><key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.folder</string></array></dict></array>
+    <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.folder</string><string>public.volume</string></array></dict>
+    <dict><key>CFBundleTypeName</key><string>Original Disc Image</string><key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.iso-image</string><string>public.disk-image</string><string>com.apple.disk-image</string><string>com.apple.disk-image-udif</string><string>com.apple.disk-image-cdr</string></array></dict></array>
 </dict></plist>
 PLIST
 echo "== release check (every game)"

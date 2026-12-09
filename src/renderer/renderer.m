@@ -1268,6 +1268,16 @@ id<MTLCommandBuffer> dsr_renderer_present_to(DSRRenderer *r, id<MTLTexture> dst)
     [e setRenderPipelineState:r->present_pso];
     [e setFragmentTexture:s->tex atIndex:0]; [e setFragmentTexture:r->gamma_lut atIndex:1];
     uint32_t pm[4] = {(uint32_t)r->dither16, s->w, s->h, 0}; [e setFragmentBytes:pm length:sizeof pm atIndex:0];
+    {   /* the launcher's picture settings: DSR_BRIGHTNESS (an offset in percent), DSR_CONTRAST and DSR_SATURATION (percent),
+         * DSR_GAMMA (1 as made; higher lightens the middle tones) */
+        static float adj[4]; static int got;
+        if (!got) { const char *ev; got = 1;
+            adj[0] = (ev = getenv("DSR_BRIGHTNESS")) && *ev ? (float)atof(ev) / 100 : 0;
+            adj[1] = (ev = getenv("DSR_CONTRAST")) && *ev ? (float)atof(ev) / 100 : 1;
+            adj[2] = (ev = getenv("DSR_SATURATION")) && *ev ? (float)atof(ev) / 100 : 1;
+            float g = (ev = getenv("DSR_GAMMA")) && *ev ? (float)atof(ev) : 1; adj[3] = g > 0.1f ? 1 / g : 1; }
+        [e setFragmentBytes:adj length:sizeof adj atIndex:1];
+    }
     [e setFragmentSamplerState:(dst.width == s->w && dst.height == s->h) ? r->point_clamp : r->linear_clamp atIndex:0];
     [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     if (r->g_on) {   // frame-time graph, bottom-left: 240 columns, 0..40 ms

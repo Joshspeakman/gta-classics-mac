@@ -292,7 +292,10 @@ static NSScrollView *scroller(NSTableView *t, NSRect f)
                                                    @"game": self.gameTag, @"added": NSDate.date,
                                                    @"note": @"The girlfriends' hidden interior scenes, shipped switched off: needs Original content on"} mutableCopy] atIndex:0];
                     [self saveAndNotify]; self.status.stringValue = @"Restored from your disc: on, at the top of the list.";
-                } else { self.status.stringValue = last.length ? last : @"Nothing was restored."; if (code) NSBeep(); }
+                } else {                                                     /* (what a failed run copied so far goes: the radio alone is a gigabyte) */
+                    [[NSFileManager defaultManager] removeItemAtPath:dest error:nil]; [[NSFileManager defaultManager] removeItemAtPath:hcDest error:nil];
+                    self.status.stringValue = last.length ? last : @"Nothing was restored."; if (code) NSBeep();
+                }
             });
         };
         if (![t launchAndReturnError:nil]) { self.busy--; self.status.stringValue = @"python3 could not be started."; NSBeep(); }
@@ -461,3 +464,4 @@ void gcm_show(NSWindow *parent, NSString *title, NSString *gameTag, int gamebana
     }
 }
 void gcm_browse(void) { if (current) [current browse:nil]; }   /* development (GTAC_MODS_BROWSE) */
+void gcm_restore(NSString *disc) { if (current) [current restoreFrom:disc]; }   /* the original disc dropped on the app: Restore from Disc in the open window */

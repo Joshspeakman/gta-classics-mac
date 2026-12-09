@@ -1,7 +1,7 @@
 // make_media: a port's repository art, ours only (no publisher art), in the launchers' look (../theme.h), named for scrapers
 // (dotFound reads media/boxart.png as the cover, media/hero.jpg as the banner, media/logo.png, media/icon.png):
 //   make_media boxart <style> <title> <subtitle> <shot[,shot]> <out.png>  2:3 portrait, 1000 x 1500: one or two frames over the title
-//   make_media hero   <style> <title> <subtitle> <screenshot> <out.jpg>   1920 x 620
+//   make_media hero   <style> <title> <subtitle> <shot[,shot]> <out.jpg>   1920 x 620: one frame, or several side by side
 //   make_media logo   <style> <title> <subtitle> <out.png>                transparent, trimmed to the type
 // clang -fobjc-arc -framework AppKit -framework CoreImage -I .. make_media.m -o make_media
 #import "theme.h"
@@ -112,7 +112,12 @@ int main(int c, char **v) { @autoreleasepool {
         strap(st, @"RECOMPILED FROM YOUR OWN COPY", NSMakeRect(0, py + 22, W, 30), 17);
     } else {
         NSSize sz = shots[0].size; CGFloat fh = H - 110, fw = fh * sz.width / sz.height; if (fw > 1040) { fw = 1040; }
-        NSRect pic = NSMakeRect(W - 70 - fw, (H - fh) / 2, fw, fh); frame(shots[0], pic);
+        NSRect pic = NSMakeRect(W - 70 - fw, (H - fh) / 2, fw, fh);
+        if (shots.count > 1) {                                                 /* several: side by side, each cropped upright */
+            CGFloat gap = 24, all = 1120, w = (all - gap * (shots.count - 1)) / shots.count;
+            pic = NSMakeRect(W - 70 - all, (H - fh) / 2, all, fh);
+            for (NSUInteger k = 0; k < shots.count; k++) frame(shots[k], NSMakeRect(NSMinX(pic) + k * (w + gap), NSMinY(pic), w, fh));
+        } else frame(shots[0], pic);
         CGFloat lw = NSMinX(pic) - 70 - 40, used;
         NSBitmapImageRep *probe = canvas(W, H); [NSGraphicsContext saveGraphicsState];
         NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:probe];

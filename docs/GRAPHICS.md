@@ -1,6 +1,6 @@
 # Graphics options
 
-Every graphics setting can be chosen in the launch window's **Graphics Options** and changed in each game's own
+Every graphics setting can be chosen in the launch window's **Advanced Options** and changed in each game's own
 **Display Setup**. The launcher keeps each row for each game (all but Display and Notch, which are about the Mac). The launcher's choices are given to the game each time it starts (as environment
 variables, listed below); what is changed in the game lasts for that session.
 
@@ -35,7 +35,11 @@ the 4:3 view's height and widens it with the screen instead (Hor+), as ThirteenA
 - the aspect the aiming code uses is the screen's;
 - the HUD is drawn in its 4:3 shape: each piece stays at the left edge, the right edge or the middle, according to
   where the game put it; lines of text keep together; what spans the whole screen (fades, the cinema bars) is left as
-  it is. Menus and loading screens are shown 4:3 with black at the sides.
+  it is. GTA III's radar blips, drawn at a fixed size in pixels as for 640 × 480, are drawn at the
+  screen's height over 480 times that size (they had shrunk to specks at Retina sizes);
+- the menus are shown in a 4:3 frame in the middle; whole-screen pictures (the loading screens' art, the menus'
+  backgrounds) fill the wide screen in their own shape, their top and bottom a little off screen, the same on every
+  frame (the loading screens between missions used to flick between 4:3 and stretched).
 
 The launcher's **Widescreen** row picks the picture's shape: the display's own (a 16-inch MacBook Pro below its notch
 is 2056×1290, about 16:10), a true 16:9 (thin bars above and below on a 16:10 display) or 4:3. **HUD** picks corners
@@ -182,4 +186,5 @@ What the launcher sets (useful when starting a game binary by hand):
 | `GTA_FPS=<n>` | the frame cap (0 uncapped); above 30 the high frame rate fixes |
 | `GTA_LIGHTING=ps2\|pc` | PS2 lighting |
 | `DSR_ANISO=16\|4\|1` | texture filtering: anisotropic samples (1 off) |
+| `DSR_BRIGHTNESS=<percent>`, `DSR_CONTRAST=<percent>`, `DSR_SATURATION=<percent>`, `DSR_GAMMA=<g>` | the launcher's picture rows, applied as the frame is shown (0, 100, 100 and 1.0 as made; a higher gamma lifts the middle tones) |
 | `DS_DISPLAY=window\|fullscreen`, `DS_NOTCH=around\|below`, `DSR_VSYNC=1\|0` | the window |

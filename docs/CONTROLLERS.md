@@ -35,8 +35,9 @@ pad, so each button is given the PS2 button its action is on, by where the playe
 bicycle or in an aircraft (San Andreas), read from the game (the player's in-vehicle flag and vehicle class). Menus keep
 the PS2's layout.
 
-The sticks work as in today's games: the left stick moves (toward where it points, seen from the camera) and the right
-stick turns the camera (up looks up).
+The sticks work as in third-person games today: the left stick (or W A S D) moves the player as on the PS2, turning him
+to run the way it points, seen from the camera, and the right stick (or the mouse) turns the camera round him without
+turning him (up looks up). The triggers are the accelerator and the brake, as far as they are pressed.
 
 - **Right stick: the camera.** It drives each game's own mouse camera, a free orbit camera that also aims freely: on
   foot in all three, and in San Andreas' vehicles (not aircraft, where the mouse would fly). San Andreas' own *Steer
@@ -48,18 +49,35 @@ stick turns the camera (up looks up).
   looks round the car as in today's games: sideways swings the camera round, up and down raise and lower it, and the
   camera stays where the mouse leaves it until the mouse has been still for a moment and the car is moving, then eases
   back behind. San Andreas has its own mouse camera in vehicles (*Steer with Mouse* is held off under Modern).
-- **Look Speed and Invert Look** (launcher rows, kept for each game): the camera's speed (Slow, Normal, Fast, Very
-  Fast: `GTA_STICK_LOOK` 900, 1400, 2000, 2800 counts a second; the games' own mouse sensitivity also applies) and up
+- **Look Speed and Invert Look** (launcher rows, kept for each game): the camera's speed (Slowest, Slower, Slow, Normal,
+  High, Very High, Highest: `GTA_STICK_LOOK` 350, 500, 650, 900, 1400, 2000, 2800 counts a second; the games' own mouse
+  sensitivity also applies) and up
   and down the other way round (`GTA_STICK_INVERT=1`). Invert also applies to Classic, where GTA III's and Vice City's
   own stick look has up looking down.
-- **Left stick: moving.** GTA III's PC controls turn the player with left and right when the mouse camera is on; with
-  Modern it moves him as on the PS2, toward the stick's direction from the camera (while aiming with LT, or with the
-  mouse's fire or aim button held, the PC control keeps him facing where the camera looks). Vice City and San Andreas already move that way.
+- **Left stick and W A S D: moving.** With their mouse camera on foot, GTA III's and Vice City's PC controls keep the
+  player facing where the camera looks and make him strafe and walk backwards, as a shooter does; San Andreas already
+  moved as on the PS2. Under Modern all three move as on the PS2: push left and he turns and runs left, pull back and he
+  turns round and runs toward the camera. The PC behaviour comes back while aiming (LT, or the mouse's fire or aim
+  button held): he faces where the camera looks and strafes, so the right stick or the mouse aims (San Andreas' one-handed
+  guns, the pistols and the SMGs, keep the game's own run-and-aim: the arm aims while CJ runs). Firing with RT or B
+  without aiming shoots the way he faces, as on the PS2; the mouse's fire button counts as aiming, so with the mouse the
+  shots go where the camera looks, as in the PC games. With a melee weapon in hand (fists, a bat, a knife...) LT and the
+  mouse's buttons never turn him to the camera: he keeps running the way the stick points and LT locks on as on the PS2. (gta3_mode.c `gate`: the tests behind the camera turning the
+  player, the strafing walk and the strafing control answer no under Modern while not aiming.)
+- **The camera follows.** It stays where the right stick or the mouse leaves it; once neither has turned it for two
+  seconds while the player runs, it eases round behind him, slowly (at most about 35 degrees a second, so running
+  sideways makes a wide arc), not while aiming or firing, not when he runs toward the camera, and never up or down.
+- **The triggers: the accelerator and the brake.** In cars, motorbikes, boats and aircraft RT and LT work as far as
+  they are pressed: a light touch creeps, all the way is full. The games read the PS2's pressure-sensitive Cross and
+  Square as 0 to 255 (the gas and brake pedals are that over 255) but the PC games only ever got 255 from a button;
+  under Modern their accelerator and brake answer the trigger's travel. A (nitrous) or the keyboard's W/S or arrow keys
+  held still give full. Analog triggers: Xbox and PlayStation controllers; a controller whose triggers are buttons
+  (Switch Pro) gives full or nothing, as before. Bicycles keep the PS2's tap-to-pedal on A.
 
 | Controller | On foot | Cars, motorbikes, boats | Bicycles (San Andreas) | Aircraft (San Andreas) |
 |---|---|---|---|---|
-| RT | attack | accelerate | — | ascend, thrust |
-| LT | aim, target | brake, reverse | — | descend |
+| RT | attack | accelerate (as far as pressed) | — | ascend, thrust (as far as pressed) |
+| LT | aim, target (faces the camera) | brake, reverse (as far as pressed) | — | descend (as far as pressed) |
 | RB | phone, swap weapons, reset camera | handbrake | handbrake | rudder right |
 | LB | next weapon | fire | bunny hop (hold: higher) | rudder left |
 | A | run (hold), sprint (tap) | nitrous | pedal (hold), pedal faster (tap) | main weapon |
@@ -78,8 +96,8 @@ have no counterpart in these games: LB steps to the next weapon, the D-pad chang
 ## Notes
 
 (The exact actions differ a little between the three games, as on the PS2; each game's Controller Setup shows and
-changes its joypad layout.) The triggers are buttons, as on the PS2. Menu is the Escape key, as the PC versions can't
-put the pause menu on a pad button.
+changes its joypad layout.) Under Classic the triggers are buttons, as on the PS2's L2 and R2. Menu is the Escape key,
+as the PC versions can't put the pause menu on a pad button.
 
 Vice City's car camera leans into turns by the steering times the speed. With a keyboard, which turns the wheel a little
 at a time, the lean stays slight; a stick is at full lock at once, so the camera banked hard in every turn. The lean is
