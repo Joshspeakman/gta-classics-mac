@@ -113,6 +113,7 @@ M(d8_CopyRects, 6)                                     /* (src, src rects, count
             uint32_t *p = cmd_begin(DSR_BLT, 48); p[0] = t->id; p[1] = (uint32_t)px; p[2] = (uint32_t)py; p[3] = (uint32_t)(px + w); p[4] = (uint32_t)(py + h);
             p[5] = s->id; memcpy(p + 6, r, 16); p[10] = 0; p[11] = 0; cmd_end();
         }
+        set_rt(the_dev);                                 /* (the renderer's blit draws into its target: the device's own back) */
         t->gpu_newer = 1; RET(D3D_OK, 6);
     }
     if (s->gpu_newer) surf_readback(s);

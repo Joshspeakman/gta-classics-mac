@@ -7,9 +7,12 @@ flags, the clock) and pad input, and takes a screenshot of each (DS_SHOT_FINAL: 
 DIR/index.txt (the scenes, the frame rate around each, crashes) and DIR/game.log. Plans are below (PLANS); the
 addresses are this project's builds' (Steam executables: GTA III 1.1 Mac, Vice City Windows 1.1, San Andreas 3.0).
 
+--installed <app> runs a downloaded app's own program on the game it set up instead of the last build in work/ (the
+setup's folder under --home's Games; the game's files are read, the run's saves go to DIR).
+
 The games go by their own clocks, so the timings are generous; a scene's 'wait' is how long it settles before its shot.
 """
-import os, sys, time, subprocess, shutil, argparse, re, resource
+import os, sys, time, subprocess, shutil, argparse, re, resource, json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -27,6 +30,11 @@ INTRO = {
     'vc': [(25 + 5 * i, 'key:13') for i in range(5)] + [(62, 'key:70'), (72, None)],   # Tommy in the Admiral
     'gta3': [(25 + 5 * i, 'key:13') for i in range(5)] + [(70, None)],                  # after the bridge cutscene, in the car
 }
+
+def save_plan(flag, yes):
+    """slot 1, "are you sure", Yes (the keys to it), and out"""
+    return [('before', [], 2, []), ('save menu', ['poke:%x=1' % flag], 4, []), ('slot 1', ['key:40'], 2, []), ('sure', ['key:13'], 3, []),
+            ('yes', yes, 2, []), ('saved', ['key:13'], 5, []), ('back in play', ['key:13'], 4, [])]
 
 def road_points(game, n=16):
     """n street-level places spread over the map: road pieces from the game's own placement lists (data/maps/*.ipl, inst:
@@ -349,6 +357,9 @@ PLANS = {
         ('night', [hold((0x96e0df, 23))], 8, []),
         ('dawn', [hold((0x96e0df, 6))], 8, []),
     ],
+    # a save: the byte the games' own SHOW_SAVE_SCREEN script command sets (the hideout's), then Return through the save
+    # menu; the file is in data/drive_c/Users/player/Documents (--keep)
+    'gta3-save': save_plan(0x90705f, []), 'vc-save': save_plan(0x868673, ['key:40']), 'sa-save': save_plan(0xb8804f, ['key:40']),
     # San Andreas: each byte of CPostEffects' flag block held at 1 in turn (finding the effects' switches)
     'sa-flags': [('flag %x' % a, [hold((a, 1))], 3, [unhold(a)]) for a in range(0xc30310, 0xc30334)],
 }
@@ -360,6 +371,8 @@ def main():
     ap.add_argument('--light', default='ps2'); ap.add_argument('--controls', default='modern'); ap.add_argument('--keep', action='store_true', help='keep the run\'s data folder')
     ap.add_argument('--fps', default='60', help='the Frame Rate cap (GTA_FPS)')
     ap.add_argument('--movies', default=None, help='play the intro movies, skipping the nth that many seconds in: "0.5,3" (DS_MOVIE_SKIP)')
+    ap.add_argument('--installed', default=None, metavar='APP', help='a set-up GTA Classics.app, in place of the build in work/')
+    ap.add_argument('--home', default='~', help='with --installed: the home folder the game was set up in')
     ap.add_argument('--no-shots', action='store_true', help='no screenshots (they stall the renderer: hitch measurements)')
     a = ap.parse_args()
     if PLANS.get(a.plan, 0) is None: PLANS[a.plan] = pedal_plan(a.game) if a.plan.endswith('-pedals') else sa_aim_plan(a.game) if a.plan == 'sa-aim2' else modern_plan(a.game)
@@ -372,8 +385,13 @@ def main():
     if a.movies: del env['GTA_NO_MOVIES']        # (any value turns them off)
     late = sum(float(v) + 1.5 for v in a.movies.split(',')) if a.movies else 0   # the movies' time: the intro's steps after them
     log = open(os.path.join(out, 'game.log'), 'w')
-    p = subprocess.Popen([os.path.join(WORK, g['bin']), '--exe', os.path.join(WORK, g['exe']), '--game', os.path.expanduser(g['game']),
-                          '--data', data], env=env, stdout=log, stderr=subprocess.STDOUT)
+    binary, exe, game = os.path.join(WORK, g['bin']), os.path.join(WORK, g['exe']), os.path.expanduser(g['game'])
+    if a.installed:                              # what the app itself does (setup_ui.m): the library setup built, from the game's folder
+        name = os.path.basename(g['bin']); app = os.path.join(os.path.abspath(a.installed), 'Contents'); home = os.path.abspath(os.path.expanduser(a.home))
+        folder = json.load(open(os.path.join(app, 'Resources/setup', name + '.json')))['folder']; root = os.path.join(home, 'Games', folder)
+        binary, exe, game = os.path.join(app, 'MacOS', name), os.path.join(root, 'recomp', os.path.basename(g['exe'])), os.path.join(root, 'game-files')
+        env.update(HOME=home, CFFIXED_USER_HOME=home, DYLD_LIBRARY_PATH=os.path.join(root, 'recomp'))
+    p = subprocess.Popen([binary, '--exe', exe, '--game', game, '--data', data], env=env, stdout=log, stderr=subprocess.STDOUT)
     t0 = time.time(); ru = resource.getrusage(resource.RUSAGE_CHILDREN); cpu0 = ru.ru_utime + ru.ru_stime
     def at(t):
         d = t - (time.time() - t0)

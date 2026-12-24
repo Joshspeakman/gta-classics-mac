@@ -13,7 +13,7 @@ enum {
     DSR_DRAW,              /* u32 prim, u32 fvf, u32 nverts, u32 nindices, verts[nverts*stride], u16 indices[n] (padded to 4) */
     DSR_SET_RT,            /* u32 color id, u32 depth id */
     DSR_SURFACE_CREATE,    /* u32 id, w, h, u32 kind (1 rt, 2 depth, 3 texture, 4 offscreen), u32 format (1 argb, 2 xrgb, 3 z32), u32 parent id, u32 level,
-                              u32 levels, u32 cube face, u32 flags (1 = a cube texture's surface) */
+                              u32 levels, u32 cube face, u32 flags (1 = a cube texture's surface, 2 = made as a render target; from bit 8: samples) */
     DSR_SURFACE_DESTROY,   /* u32 id */
     DSR_SURFACE_UPLOAD,    /* u32 id, u32 x, y, w, h, u32 pitch, pixels[h*pitch] */
     DSR_BLT,               /* u32 dst, RECT dstrect, u32 src (0 = fill), RECT srcrect, u32 flags, u32 fillcolor */

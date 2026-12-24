@@ -1,0 +1,27 @@
+{
+ "components": [
+  {"name": "GTA Classics", "licence": "MIT", "what": "this project's own code",
+   "covers": ["app/MacOS/*", "app/Resources/*", "app/Info.plist"], "except": ["app/Resources/bin/*"],
+   "texts": {"LICENSE.txt": "../../LICENSE", "NOTICE.md": "../../NOTICE.md"}},
+  {"name": "FusionFix", "licence": "MIT", "what": "the widescreen and high frame rate fixes are ported from it (its version of 2026-11-05)",
+   "covers": ["app/MacOS/GTA*"], "texts": {"LICENSE.txt": "licenses/FusionFix.txt"}},
+  {"name": "MojoShader", "licence": "zlib", "what": "translates the games' shaders to Metal",
+   "covers": ["source/mojoshader"], "texts": {"LICENSE.txt": "../third_party/mojoshader/LICENSE.txt"}},
+  {"name": "minimp3", "licence": "CC0", "what": "plays MP3 audio in the games",
+   "covers": ["source/minimp3"], "texts": {"LICENSE.txt": "../third_party/minimp3/LICENSE"}},
+  {"name": "stb_vorbis", "licence": "MIT", "what": "plays the launch window's radio",
+   "covers": ["source/stb_vorbis"], "texts": {"LICENSE.txt": "licenses/stb_vorbis.txt"}},
+  {"name": "Vulkan-Headers", "licence": "Apache-2.0", "what": "declarations compiled into the games' programs",
+   "covers": ["source/vulkan"], "texts": {"LICENSE.md": "../third_party/vulkan/LICENSE.md", "Apache-2.0.txt": "licenses/Python/openssl-3.txt"}},
+  {"name": "unshield", "licence": "MIT", "what": "reads the San Andreas DVD's archives for Restore from Disc",
+   "covers": ["source/unshield", "app/Resources/bin/unshield"], "texts": {"LICENSE.txt": "../third_party/unshield/LICENSE", "MD5.txt": "licenses/unshield MD5.txt"}},
+  {"name": "LLVM", "licence": "Apache-2.0 with LLVM exceptions", "what": "clang and lld, which build the game on your Mac, and the libraries inside them",
+   "covers": ["toolkit/llvm/*"], "folder": "licenses/LLVM"},
+  {"name": "Python", "licence": "PSF-2.0", "what": "runs setup and Restore from Disc; with the libraries built into it",
+   "covers": ["toolkit/python/bin/python3*", "toolkit/python/lib/python3.*"], "except": ["*/site-packages/?*/*"],
+   "folder": "licenses/Python", "texts": {"Python.txt": "toolkit/python/lib/python3.12/LICENSE.txt"}},
+  {"name": "Capstone", "licence": "BSD-3-Clause", "what": "reads the game's x86 code",
+   "covers": ["*/site-packages/capstone*"], "folder": "licenses/Capstone",
+   "texts": {"LICENSE.txt": "toolkit/python/lib/python3.12/site-packages/capstone-5.0.7.dist-info/LICENSE.TXT"}}
+ ]
+}

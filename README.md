@@ -12,8 +12,9 @@ Siege, Delta Force, Diablo II, Fallout: New Vegas and Sims ports.
 | ![GTA III: Trenton, Liberty City](docs/screenshots/gta3.jpg) | ![Vice City: downtown](docs/screenshots/vice-city.jpg) |
 | ![San Andreas: the Las Venturas strip](docs/screenshots/san-andreas.jpg) | ![The launch window](docs/screenshots/launcher.jpg) |
 
-Nothing from the games is in this repository. `./install.sh` imports your copies (an APFS clone: no extra space),
-undoes the Steam wrapper on a copy in the build folder, recompiles that copy and installs the app. The Mac releases on
+Nothing from the games is in this repository or in the app you download. Setting up a game imports your copy (an APFS
+clone where the disk allows: no extra space), undoes the Steam wrapper on a copy of the executable and recompiles that
+copy on your Mac. The Mac releases on
 Steam are the Windows games inside TransGaming's Cider wrapper, 32-bit Intel programs that no longer run on current
 macOS; this port takes the Windows executables from inside them.
 
@@ -63,14 +64,35 @@ for the details, and [docs/PORT.md](docs/PORT.md) for how the port works.
 
 ## Installing
 
-An Apple Silicon Mac (the app is built on the Mac it runs on; tested on macOS 27 with an M1 Pro), the Xcode command
-line tools (`xcode-select --install`) and the games:
+An Apple Silicon Mac with macOS 14 or later, and the games. Any one of them is enough:
 
 | Game | Where it comes from |
 |---|---|
 | GTA III | the Mac release on Steam (app 12230) |
 | Vice City | the **Windows** release on Steam (app 12110): open Steam's console (`steam://open/console`) and run `download_depot 12110 12111`. The Mac release's executable carries SecuROM with online activation, which this project does not touch. |
 | San Andreas | the Mac release on Steam (app 12250) |
+
+### The app
+
+1. Download `GTA-Classics.dmg` from the [Releases](../../releases) page, open it and drag **GTA Classics** to
+   Applications.
+2. Open it. macOS stops it the first time, as the app isn't signed with a paid Apple developer certificate: click Done,
+   then **Open Anyway** in System Settings > Privacy & Security. This is asked once.
+3. Choose a game and press **Set Up**. The app looks for your copy in Steam's folders, your home folder and other
+   disks; you can also drop the game on the window or on the app's icon. For GTA III and San Andreas that is the whole
+   app from Steam (*Grand Theft Auto 3*, *Grand Theft Auto - San Andreas*), for Vice City the `depot_12111` folder.
+4. The app copies the game, builds it for your Mac (4 to 8 minutes a game) and starts it when you press Play. It carries
+   the compiler this needs; nothing else is installed.
+
+The download has no part of the games in it. Your own copy is only read. Each game's copy, saves and settings are in
+`~/Games/Grand Theft Auto III`, `~/Games/Grand Theft Auto Vice City` and `~/Games/GTA San Andreas`; 3 GB of free space
+is enough for GTA III or Vice City, 6 GB for San Andreas, and less when the game is on the same disk. **Updates** in the
+launch window downloads the newest release and replaces the app; when a new version builds a game differently, its card
+says **Rebuild**. Saves are kept. *Open Source Licences* in the app's menu shows the licences of what the app carries.
+
+### From source
+
+This needs the Xcode command line tools as well (`xcode-select --install`); tested on macOS 27 with an M1 Pro.
 
 ```sh
 ./install.sh                          # every game found in Steam's folder (or imported earlier)
@@ -88,7 +110,7 @@ line tools (`xcode-select --install`) and the games:
 | `--no-downloads` | no Steam store art: the launch window writes the titles |
 | `--in-place` | read the games where they were found instead of importing them |
 
-Each game builds for several minutes. The imported games live in `~/Games/<GTA3|GTAVC|GTASA>Native/game-files`
+Each game builds for several minutes. The games imported this way live in `~/Games/<GTA3|GTAVC|GTASA>Native/game-files`
 (the Steam copies can go afterwards); saves and settings in that folder's `drive_c/Users/player/Documents/<GTA3 |
 GTA Vice City | GTA San Andreas> User Files`.
 
@@ -108,10 +130,11 @@ GTA Vice City | GTA San Andreas> User Files`.
 - **Radio** turns the radio on and off; ←/→ (or a click on a station's logo) tunes it. Each game keeps its station,
   and the radio fades out when a game starts.
 - **Mods** opens the Mods window; a disc image of the original PC release dropped on its list restores from it. **Saves** and **Game Files** open the chosen game's folders.
-- **Updates** rebuilds every installed game from the newest commit of the app's branch; saves and settings are kept.
+- **Updates** brings the newest version: the downloaded app replaces itself with the latest release, an app built from
+  source rebuilds every installed game from the newest commit of its branch. Saves and settings are kept.
 
 Play starts the game in the launcher's own process, so macOS keeps Game Mode on. Each game's log is
-`~/Games/<X>Native/<GTA3|GTAVC|GTASA>.log`; the launcher's choices are kept in `~/Games/GTAClassics/launcher.plist`.
+`<GTA3|GTAVC|GTASA>.log` in its folder; the launcher's choices are kept in `~/Games/GTAClassics/launcher.plist`.
 
 ## Crash log
 
@@ -137,6 +160,7 @@ and the options above; they were checked with the games' own screenshots at 2054
 | Frame rate | at 4112×2658 with 4x antialiasing on an M1 Pro: GTA III 120 fps, Vice City 120, San Andreas 115 (it waited 14 ms a frame of its own: about 71 before); below the display's rate, frames are shown evenly |
 | Movies | the intro movies play (macOS's own MPEG-1 decoder); a key, click or pad button skips them |
 | Mods | file mods; models and textures meant for the `.img` archives, and ASI/CLEO code mods, are not supported yet |
+| Restore from Disc | tested with images of the v1.0 San Andreas DVD in an app built from source; in the downloaded app, only with a made-up image that has the DVD's layout |
 
 ## Building by hand
 
@@ -156,6 +180,6 @@ player's own Steam copy, builds it on their Mac and returns to the launch window
 ## Credits
 
 GTA III, Vice City and San Andreas © Rockstar Games / Take-Two Interactive. This project contains no part of them.
-The fixes for wide screens and high frame rates follow ThirteenAG's **FusionFix** (MIT), whose patterns found the same
+The fixes for wide screens and high frame rates follow ThirteenAG's **FusionFix** (its MIT version), whose patterns found the same
 code in these builds; the PS2 colour filter, radiosity and light clamping follow aap's **SkyGfx** descriptions of the
 PS2 (reimplemented: SkyGfx has no licence, so no code is taken from it). Full notices: [NOTICE.md](NOTICE.md).

@@ -29,11 +29,11 @@ done
 echo "==== the launch window"
 FW=(); for f in $(j launcher_frameworks); do FW+=(-framework "$f"); done
 SRC=(); for f in $(j launcher); do SRC+=("$HERE/$f"); done
-clang -O2 -fobjc-arc -Wall "${FW[@]}" -o "$A/Contents/MacOS/$BIN" "${SRC[@]}"
+clang -O2 -fobjc-arc -Wall "${FW[@]}" -o "$A/Contents/MacOS/$BIN" "${SRC[@]}"; strip -S "$A/Contents/MacOS/$BIN"   # (as in make_release.sh)
 for f in $(j resources); do cp "$HERE/$f" "$A/Contents/Resources/"; done
 python3 -c 'import json,sys; [print(h.get("path", "bin/" + h["name"]) + "\t" + h["dir"] + "\t" + h["build"]) for h in json.load(open(sys.argv[1])).get("helpers", [])]' "$SJ" |
 while IFS=$'\t' read -r hp hd hb; do   # tools the app runs, built here (the player's Mac has no compiler): Resources/bin unless "path" says
-  mkdir -p "$(dirname "$A/Contents/Resources/$hp")"; (cd "$HERE/$hd"; OUT="$A/Contents/Resources/$hp" bash -c "$hb")
+  mkdir -p "$(dirname "$A/Contents/Resources/$hp")"; (cd "$HERE/$hd"; OUT="$A/Contents/Resources/$hp" bash -c "$hb"); strip -S "$A/Contents/Resources/$hp"
 done
 sed -e "s|@REPO@|$(j release_repo)|; s|@ASSET@|$SLUG.zip|" "$S/update.sh" > "$A/Contents/MacOS/update"; chmod +x "$A/Contents/MacOS/update"
 echo "== icon and bundle"
@@ -57,6 +57,7 @@ cat > "$A/Contents/Info.plist" <<PLIST
     <key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>public.iso-image</string><string>public.disk-image</string><string>com.apple.disk-image</string><string>com.apple.disk-image-udif</string><string>com.apple.disk-image-cdr</string></array></dict></array>
 </dict></plist>
 PLIST
+python3 "$S/licenses.py" collect "$A"   # Resources/Licenses: the launch window's menu opens it
 echo "== release check (every game)"
 k=0; for id in $IDS; do python3 "$S/check_release.py" "$A" "${FOLDERS[$k]}" "$S/$id.json"; k=$((k + 1)); done
 codesign --force --deep -s - "$A"; codesign -v "$A"

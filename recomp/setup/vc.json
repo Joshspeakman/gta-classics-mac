@@ -1,5 +1,5 @@
 {
-  "release_repo": "Joshspeakman/gta-classics-macos",
+  "release_repo": "Joshspeakman/gta-classics-mac",
   "tag_lowercase": true,
   "cc_args": [
     "-fPIC",

@@ -8,7 +8,9 @@ FLAGS=(-O1 -g -fobjc-arc -fsanitize=address,undefined -framework Metal -framewor
 clang "${FLAGS[@]}" -I "$ROOT/src/renderer" "$ROOT/recomp/tests/renderer_init_test.m" "$ROOT/src/renderer/renderer.m" -o "$OUT/init"
 clang "${FLAGS[@]}" "$ROOT/recomp/tests/renderer_ring_test.m" -o "$OUT/ring"
 clang "${FLAGS[@]}" "$ROOT/recomp/tests/renderer_draw_ring_test.m" -o "$OUT/draw"
+clang "${FLAGS[@]}" "$ROOT/recomp/tests/renderer_surface_test.m" -o "$OUT/surfaces"
 cd "$ROOT/src/renderer"
+"$OUT/surfaces"
 "$OUT/init"
 "$OUT/ring"
 "$OUT/draw" fixed

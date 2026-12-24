@@ -443,11 +443,18 @@ static void surface_create(DSRRenderer *r, const uint32_t *p, uint32_t size)
             s->ms = ms_texture(r, pf, w, h, n, s->ms_tile); s->samples = (uint32_t)n;
             if (s->ms_tile) s->tex_alt = [r->dev newTextureWithDescriptor:d];
         }
-        if (fmt != 3) {   /* a new target starts black, not with whatever the memory held (it showed as a pink border
-                             beside the first loading screens, before anything was drawn there) */
-            end_enc(r); prof_cut(r, "new target");
+    }
+    /* a new target starts black, not with whatever the memory held (it showed as a pink border beside the first loading
+     * screens, before anything was drawn there). A texture made as a render target too, every face and mip: Prince of
+     * Persia: The Sands of Time draws on 256x256 of a 512x512 one, and filtering read the rest. Not the plain textures: a
+     * pass for each of their mips, and the games stream them by the thousand. */
+    if (fmt != 3 && s->tex && (kind != 3 || (size >= 40 && (p[9] & 2)))) {
+        end_enc(r); prof_cut(r, "new target");
+        NSUInteger slices = s->tex.textureType == MTLTextureTypeCube ? 6 : 1;
+        for (NSUInteger slice = 0; slice < slices; slice++) for (NSUInteger mip = 0; mip < s->tex.mipmapLevelCount; mip++) {
             MTLRenderPassDescriptor *cp = [MTLRenderPassDescriptor renderPassDescriptor];
             cp.colorAttachments[0].texture = s->ms ? s->ms : s->tex; cp.colorAttachments[0].loadAction = MTLLoadActionClear;
+            cp.colorAttachments[0].slice = slice; cp.colorAttachments[0].level = mip;
             cp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1); cp.colorAttachments[0].storeAction = MTLStoreActionStore;
             if (s->ms) { cp.colorAttachments[0].resolveTexture = s->tex; cp.colorAttachments[0].storeAction = s->ms_tile ? MTLStoreActionMultisampleResolve : MTLStoreActionStoreAndMultisampleResolve; }
             [[cmdbuf(r) renderCommandEncoderWithDescriptor:cp] endEncoding]; r->encoders++;

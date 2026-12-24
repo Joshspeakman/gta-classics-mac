@@ -1552,6 +1552,7 @@ static NSImage *trimmed(NSImage *img)   /* a logo without its empty margins (Ste
 // ---------------------------------------------------------------- the launcher
 static NSInteger index_of(NSArray<NSDictionary *> *c, id v, NSInteger dflt)
 { for (NSUInteger k = 0; k < c.count; k++) if ([c[k][@"value"] isEqual:v]) return (NSInteger)k; return dflt; }
+static NSString *licences_folder(void) { return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Licenses"]; }
 static NSString *val(GCTile *t) { return t.choices[t.index][@"value"]; }
 /* the game's video mode for these choices (gta3_launcher.m mode_for): 4:3, as tall as the screen (below the notch's band
  * if so) or the window, in points or (Retina) pixels; "" = as set in the game */
@@ -1655,6 +1656,7 @@ static NSAlert *alert(NSString *msg, NSString *info) { NSAlert *a = [NSAlert new
 @property (strong) NSMutableDictionary *perGame; @property NSInteger settingsGame;   /* every row but Display and Notch is kept for each game */
 @property (strong) NSArray<GCTile *> *gameTiles; @property (strong) NSArray<NSString *> *gameKeys;
 @property (strong) CADisplayLink *link;   /* the window's frames */
+@property BOOL opening;   /* a game is being opened: see applicationShouldTerminateAfterLastWindowClosed */
 @end
 
 @implementation Launcher
@@ -2016,6 +2018,9 @@ static NSAlert *alert(NSString *msg, NSString *info) { NSAlert *a = [NSAlert new
         exit(0);
     }
     NSMenu *bar = [NSMenu new], *appm = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; it.submenu = appm; [bar addItem:it];
+    if ([NSFileManager.defaultManager fileExistsAtPath:licences_folder()]) {   /* the downloaded app's (setup/licenses.py) */
+        [appm addItemWithTitle:@"Open Source Licences" action:@selector(showLicences:) keyEquivalent:@""].target = self; [appm addItem:NSMenuItem.separatorItem];
+    }
     [appm addItemWithTitle:@"Quit GTA Classics" action:@selector(terminate:) keyEquivalent:@"q"]; NSApp.mainMenu = bar;
     NSWindow *w = [[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
                                                 backing:NSBackingStoreBuffered defer:NO];
@@ -2143,7 +2148,10 @@ static NSAlert *alert(NSString *msg, NSString *info) { NSAlert *a = [NSAlert new
         check();
     };
 }
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return YES; }
+/* not while a game is being opened: Play hides the window, and an app that ended then, before LaunchServices had answered, left it
+ * without the new instance's environment (the launch window came up again) or without the instance */
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)a { return !self.opening; }
+- (void)showLicences:(id)sender { (void)sender; [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:licences_folder()]]; }
 /* the downloaded app: a game is set up by its own binary run headless (setup/setup_ui.m: DS_SETUP_HEADLESS), its steps
  * shown here in the game's style. Without a folder it searches; a folder (dropped, chosen) or the copy found is built
  * (go). When the build is done the launch window starts again, which reads the game, its art and fonts from the copy. */
@@ -2352,11 +2360,11 @@ static BOOL holds_exe(NSString *dir, const char *exe, int depth)
     [all removeObjectForKey:@"GTAC_LAUNCHER_PLAY"];
     NSWorkspaceOpenConfiguration *cfg = [NSWorkspaceOpenConfiguration configuration];
     cfg.createsNewApplicationInstance = YES; cfg.environment = all; cfg.activates = YES;
-    [self.window orderOut:nil];
+    self.opening = YES; [self.window orderOut:nil];
     [[NSWorkspace sharedWorkspace] openApplicationAtURL:NSBundle.mainBundle.bundleURL configuration:cfg completionHandler:^(NSRunningApplication *app, NSError *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (app) { [NSApp terminate:nil]; return; }
-            [self.window makeKeyAndOrderFront:nil];
+            self.opening = NO; [self.window makeKeyAndOrderFront:nil];
             [alert(@"The game did not start", err.localizedDescription ?: @"") runModal];
         });
     }];

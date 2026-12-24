@@ -1875,8 +1875,21 @@ void emit_METAL_TEXBEML(Context *ctx)
     output_line(ctx, "%s", code);
 } // emit_METAL_TEXBEML
 
-EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXREG2AR) // !!! FIXME
-EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXREG2GB) // !!! FIXME
+// (port) ps_1_x: sample the destination's stage at coordinates from two (or three) channels of another texture register
+static void metal_texreg2(Context *ctx, const char *coords_fmt)
+{
+    DestArgInfo *info = &ctx->dest_arg;
+    char dst[64], src0[64], sampler[64], coords[160], code[512];
+    ctx->metal_need_header_texture = 1;
+    get_METAL_varname_in_buf(ctx, REG_TYPE_SAMPLER, info->regnum, sampler, sizeof (sampler));
+    get_METAL_varname_in_buf(ctx, REG_TYPE_TEXTURE, ctx->source_args[0].regnum, src0, sizeof (src0));
+    get_METAL_destarg_varname(ctx, dst, sizeof (dst));
+    snprintf(coords, sizeof (coords), coords_fmt, src0, src0, src0);
+    make_METAL_destarg_assign(ctx, code, sizeof (code), "%s_texture.sample(%s, %s)", sampler, sampler, coords);
+    output_line(ctx, "%s", code);
+}
+void emit_METAL_TEXREG2AR(Context *ctx) { metal_texreg2(ctx, "float2(%s.w, %s.x)"); }
+void emit_METAL_TEXREG2GB(Context *ctx) { metal_texreg2(ctx, "float2(%s.y, %s.z)"); }
 
 
 void emit_METAL_TEXM3X2PAD(Context *ctx)
@@ -2194,7 +2207,12 @@ void emit_METAL_DEF(Context *ctx)
     pop_output(ctx);
 } // emit_METAL_DEF
 
-EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXREG2RGB) // !!! FIXME
+void emit_METAL_TEXREG2RGB(Context *ctx)
+{
+    const RegisterList *sreg = reglist_find(&ctx->samplers, REG_TYPE_SAMPLER, ctx->dest_arg.regnum);
+    const TextureType ttype = (TextureType) (sreg ? sreg->index : 0);
+    metal_texreg2(ctx, ttype == TEXTURE_TYPE_2D ? "float2(%s.x, %s.y)" : "%s.xyz");
+}
 EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXDP3TEX) // !!! FIXME
 EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXM3X2DEPTH) // !!! FIXME
 EMIT_METAL_OPCODE_UNIMPLEMENTED_FUNC(TEXDP3) // !!! FIXME

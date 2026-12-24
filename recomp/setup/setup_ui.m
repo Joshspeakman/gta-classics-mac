@@ -527,7 +527,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
         NSTask *t = [NSTask new]; NSPipe *pipe = [NSPipe pipe];
         t.executableURL = [NSURL fileURLWithPath:[tools stringByAppendingPathComponent:@"python/bin/python3"]];
         t.arguments = @[[res stringByAppendingPathComponent:@"setup.py"], @"--game", game ?: @"", @"--root", root, @"--setup", res, @"--tools", tools, @"--config", config_path ?: [res stringByAppendingPathComponent:@"game.json"]];
-        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": home_dir(), @"LANG": @"en_US.UTF-8"};
+        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": home_dir(), @"LANG": @"en_US.UTF-8", @"PYTHONPYCACHEPREFIX": [root stringByAppendingPathComponent:@".setup/pycache"]};   /* (no __pycache__ in the app: its signature covers every file) */
         t.standardOutput = pipe; t.standardError = [NSFileHandle fileHandleForWritingAtPath:@"/dev/null"];
         self->_task = t;
         __block NSMutableData *buf = [NSMutableData data]; __block NSString *lastError = nil; __block BOOL done = NO;
@@ -689,7 +689,7 @@ static int headless(NSDictionary *cfg)
     NSTask *t = [NSTask new]; NSPipe *pipe = [NSPipe pipe];
     t.executableURL = [NSURL fileURLWithPath:py];
     t.arguments = @[[res stringByAppendingPathComponent:@"setup.py"], @"--game", game ?: @"", @"--root", root, @"--setup", res, @"--tools", tools, @"--config", config_path ?: [res stringByAppendingPathComponent:@"game.json"]];
-    t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": home_dir(), @"LANG": @"en_US.UTF-8"};
+    t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": home_dir(), @"LANG": @"en_US.UTF-8", @"PYTHONPYCACHEPREFIX": [root stringByAppendingPathComponent:@".setup/pycache"]};
     t.standardOutput = pipe; t.standardError = [NSFileHandle fileHandleWithNullDevice];
     NSError *e = nil; [t launchAndReturnError:&e];
     if (e) return headless_fail(@"Couldn't start the setup tools.");
@@ -731,7 +731,7 @@ int ds_easy_install(const char **exe, const char **game, const char **data)
             [fm createDirectoryAtPath:[root stringByAppendingPathComponent:@"drive_c/Users/player/Documents"] withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *log = [root stringByAppendingPathComponent:[cfg[@"log"] stringByAppendingString:@".log"]];
             if ([[fm attributesOfItemAtPath:log error:nil] fileSize] > 5000000) { NSString *old = [[log stringByDeletingPathExtension] stringByAppendingString:@".old.log"]; [fm removeItemAtPath:old error:nil]; [fm moveItemAtPath:log toPath:old error:nil]; }
-            freopen(log.fileSystemRepresentation, "a", stderr);
+            freopen(log.fileSystemRepresentation, "a", stderr); setvbuf(stderr, NULL, _IOLBF, 0);   /* a reopened stderr is fully buffered: _exit, a crash or a kill lost the log */
             setenv("DS_LOG_FILE", log.fileSystemRepresentation, 1);
             NSString *upd = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"update"];
             if ([fm isExecutableFileAtPath:upd]) { setenv("DS_UPDATER", upd.fileSystemRepresentation, 1); setenv("DS_UPDATE_BRANCH", "release", 1); setenv("DS_BUILT_COMMIT", [cfg[@"release"] ?: @"" UTF8String], 1); }

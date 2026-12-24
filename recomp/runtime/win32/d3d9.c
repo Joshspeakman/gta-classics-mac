@@ -37,7 +37,7 @@ static Surf9 *surf_new(Dev9 *d, uint32_t w, uint32_t h, uint32_t fmt, uint32_t u
     if (pool != 2 && pool != 3) {                       /* SYSTEMMEM / SCRATCH surfaces have no GPU copy */
         uint32_t *p = cmd_begin(DSR_SURFACE_CREATE, 40);
         p[0] = s->id; p[1] = s->w; p[2] = s->h; p[3] = (uint32_t)kind; p[4] = (uint32_t)fmt_code(fmt); p[5] = parent_id; p[6] = level; p[7] = levels;
-        p[8] = face; p[9] = (tex && tex->type == O9_CUBE ? 1 : 0) | samples << 8;
+        p[8] = face; p[9] = (tex && tex->type == O9_CUBE ? 1 : 0) | (usage & USAGE_RENDERTARGET ? 2 : 0) | samples << 8;
         cmd_end();
     }
     return s;
@@ -45,7 +45,7 @@ static Surf9 *surf_new(Dev9 *d, uint32_t w, uint32_t h, uint32_t fmt, uint32_t u
 static void surf_destroy(Surf9 *s)
 {
     if (s->pool != 2 && s->pool != 3) { uint32_t *p = cmd_begin(DSR_SURFACE_DESTROY, 4); p[0] = s->id; cmd_end(); }
-    surface_id_free(s->id); gfree_(s->mem, s->size); obj_drop(s->g); free(s);
+    surface_id_free(s->id); gfree_(s->mem, s->size); obj_drop(s->g); free(s->shadow); free(s);
 }
 /* the CPU copy's rows [y0, y1) to the GPU (converted to BGRA8, in bands that fit the command ring) */
 static void surf_upload(Surf9 *s, uint32_t y0, uint32_t y1)
@@ -61,11 +61,13 @@ static void surf_upload(Surf9 *s, uint32_t y0, uint32_t y1)
         d9_to_bgra(s->fmt, G_MEM + s->mem, s->pitch, s->w, a, b, (uint8_t *)(p + 6));
         cmd_end();
     }
+    if (s->shadow) memcpy(s->shadow + (size_t)y0 * s->pitch, G_MEM + s->mem + (size_t)y0 * s->pitch, (size_t)(y1 - y0) * s->pitch);
 }
 static void surf_readback(Surf9 *s)                    /* GPU -> CPU copy (render targets the game locks) */
 {
     if (!s->gpu_newer || d9_fmt_bytes(s->fmt) != 4) return;
     int32_t r[4] = {0, 0, (int32_t)s->w, (int32_t)s->h};
+    free(s->shadow); s->shadow = 0;                     /* (the CPU copy from the GPU now: not what was last sent) */
     cmd_readback(s->id, r, G_MEM + s->mem, s->pitch, 4);
     if (s->fmt == 22) for (uint32_t y = 0; y < s->h; y++) for (uint32_t x = 0; x < s->w; x++) G_MEM[s->mem + y * s->pitch + 4 * x + 3] = 0xff;
     s->gpu_newer = 0;
@@ -105,6 +107,8 @@ static uint32_t surf_lock(Surf9 *s, uint32_t locked, uint32_t rect, uint32_t fla
     int32_t r[4] = {0, 0, (int32_t)s->w, (int32_t)s->h};
     if (rect) { memcpy(r, GP(rect), 16); if (r[0] < 0 || r[1] < 0 || r[2] > (int32_t)s->w || r[3] > (int32_t)s->h || r[2] <= r[0] || r[3] <= r[1]) return D3DERR_INVALIDCALL; }
     { static int lg = -1; if (lg < 0) lg = getenv("D3D9_LOCKLOG") ? 200 : 0;
+      { static int all = -1; if (all < 0) { const char *e = getenv("D3D9_LOCKLOG"); all = e && !strcmp(e, "all"); if (all) lg = 1 << 30; }
+        if (lg > 0 && all && !(s->usage & USAGE_RENDERTARGET)) { lg--; fprintf(stderr, "d3d9: lock %u %ux%u format %#x pool %u rect %d,%d-%d,%d flags %#x\n", s->id, s->w, s->h, s->fmt, s->pool, r[0], r[1], r[2], r[3], flags); } }
       if (lg > 0 && (s->usage & USAGE_RENDERTARGET)) { lg--; fprintf(stderr, "d3d9: lock render target %u %ux%u format %#x flags %#x (gpu newer %d)\n", s->id, s->w, s->h, s->fmt, flags, s->gpu_newer); } }
     if (!(flags & LOCK_DISCARD)) surf_readback(s);
     uint32_t off = d9_fmt_block(s->fmt) ? (uint32_t)(r[1] / 4) * s->pitch + (uint32_t)(r[0] / 4) * (uint32_t)d9_fmt_block(s->fmt)
@@ -114,12 +118,32 @@ static uint32_t surf_lock(Surf9 *s, uint32_t locked, uint32_t rect, uint32_t fla
     return D3D_OK;
 }
 static void tex_autogen(Tex9 *t, int face);
+/* the locked rows to the GPU, or only those that changed: Silent Hill 2's text locks a 550 x 544 page whole ~180 times a
+ * frame for a few glyphs (each a 1.2 MB conversion, the options screen at 25 fps). From a surface's 8th unlock on, a copy of
+ * what the GPU holds is kept and the rows that differ from it are sent; a readback, or the GPU's copy newer, drops it. */
+static void surf_upload_changed(Surf9 *s, uint32_t y0, uint32_t y1)
+{
+    if (s->gpu_newer || d9_fmt_block(s->fmt) || !d9_fmt_known(s->fmt) || d9_fmt_float(s->fmt) || s->pool == 2 || s->pool == 3 || s->kind == 2 || (s->usage & USAGE_RENDERTARGET)) {
+        free(s->shadow); s->shadow = 0; surf_upload(s, y0, y1); return;
+    }
+    if (++s->unlocks < 8 || !s->pitch) { surf_upload(s, y0, y1); return; }
+    if (!s->shadow) {                                   /* (all of it once: the GPU's copy and the shadow the same from here) */
+        if (!(s->shadow = malloc((size_t)s->pitch * s->h))) { surf_upload(s, y0, y1); return; }
+        surf_upload(s, 0, s->h); return;
+    }
+    if (y1 > s->h) y1 = s->h;
+    size_t row = (size_t)s->w * (size_t)(d9_fmt_bytes(s->fmt) ? d9_fmt_bytes(s->fmt) : 4); if (row > s->pitch) row = s->pitch;
+    const uint8_t *cpu = G_MEM + s->mem; uint32_t a = y0, b = y1;
+    while (a < b && !memcmp(cpu + (size_t)a * s->pitch, s->shadow + (size_t)a * s->pitch, row)) a++;
+    while (b > a && !memcmp(cpu + (size_t)(b - 1) * s->pitch, s->shadow + (size_t)(b - 1) * s->pitch, row)) b--;
+    if (a < b) surf_upload(s, a, b);
+}
 static uint32_t surf_unlock(Surf9 *s)
 {
     if (!s->locked) return D3DERR_INVALIDCALL;
     s->locked = 0;
     if (!(s->lflags & LOCK_READONLY)) {
-        surf_upload(s, s->ly0, s->ly1);
+        surf_upload_changed(s, s->ly0, s->ly1);
         if (s->tex && s->level == 0 && (s->tex->usage & USAGE_AUTOGENMIPMAP)) tex_autogen(s->tex, (int)s->face);
     }
     return D3D_OK;
@@ -608,33 +632,46 @@ static int wide_hud_mode(void)
 /* Text comes a letter (or a few) per draw, so a line's extent is known only when it is done: the lines of each frame
  * are kept (pieces that follow on, at about the same height, along one line) and a piece takes the anchor of the
  * last frame's line it lies in (the HUD is drawn the same way every frame; new text is placed by its own extent for
- * its first frame). */
-typedef struct { float x0, x1, y0, y1; } Run2d;
+ * its first frame). A line may climb (Vice City's names of districts and cars): y0 and y1 are its first piece's, f its
+ * middle, and l, ly0, ly1 the last piece's. */
+typedef struct { float x0, x1, y0, y1, f, l, ly0, ly1; } Run2d;
+static Run2d run_of(float x0, float x1, float y0, float y1) { float m = 0.5f * (x0 + x1); return (Run2d){x0, x1, y0, y1, m, m, y0, y1}; }
+static void run_take(Run2d *r, float x0, float x1, float y0, float y1)
+{
+    if (x1 > r->x1) r->x1 = x1; if (x0 < r->x0) r->x0 = x0;
+    r->l = 0.5f * (x0 + x1); r->ly0 = y0; r->ly1 = y1;
+}
 static Run2d runs_prev[1024], runs_now[1024], run_cur; static int nruns_prev, nruns_now, run_open;
 static void runs_frame(void)   /* at Present */
 {
     if (run_open && nruns_now < 1024) runs_now[nruns_now++] = run_cur;
     memcpy(runs_prev, runs_now, sizeof(Run2d) * (size_t)nruns_now); nruns_prev = nruns_now; nruns_now = 0; run_open = 0;
 }
-static int same_line(const Run2d *r, float x0, float x1, float y0, float y1)
+static int beside(const Run2d *r, float r0, float r1, float x0, float x1, float y0, float y1)
 {
-    float h = r->y1 - r->y0, ov = fminf(y1, r->y1) - fmaxf(y0, r->y0);   /* about the same height, mostly level (a
+    float h = r1 - r0, ov = fminf(y1, r1) - fmaxf(y0, r0);               /* about the same height, mostly level (a
                                                                            letter's drop shadow sits a little lower), */
     return fabsf((y1 - y0) - h) <= 0.25f * h + 1 && ov >= 0.5f * h &&   /* and next to it, either side (Vice City */
            x0 <= r->x1 + 2.5f * h + 1 && x1 >= r->x0 - 2.5f * h - 1;     /* draws its wanted stars right to left) */
 }
+static int same_line(const Run2d *r, float x0, float x1, float y0, float y1)   /* level with the line's first piece or its last */
+{
+    return beside(r, r->y0, r->y1, x0, x1, y0, y1) || beside(r, r->ly0, r->ly1, x0, x1, y0, y1);
+}
 static void run_add(float x0, float x1, float y0, float y1)
 {
-    if (run_open && same_line(&run_cur, x0, x1, y0, y1)) { if (x1 > run_cur.x1) run_cur.x1 = x1; if (x0 < run_cur.x0) run_cur.x0 = x0; return; }
+    if (run_open && same_line(&run_cur, x0, x1, y0, y1)) { run_take(&run_cur, x0, x1, y0, y1); return; }
     if (run_open && nruns_now < 1024) runs_now[nruns_now++] = run_cur;
-    run_cur = (Run2d){x0, x1, y0, y1}; run_open = 1;
+    run_cur = run_of(x0, x1, y0, y1); run_open = 1;
 }
-static void run_extent(float *x0, float *x1, float y0, float y1)   /* the last frame's line this piece lies in, if any */
+static void run_extent(float *x0, float *x1, float m, float y0, float y1)   /* the last frame's line this piece (m: its middle) lies in, if any */
 {
     float h = y1 - y0;
     for (int k = 0; k < nruns_prev; k++) {
         const Run2d *r = &runs_prev[k];
-        if (fabsf(r->y0 - y0) <= 0.3f * h + 1 && fabsf(r->y1 - y1) <= 0.3f * h + 1 && *x0 >= r->x0 - 1 && *x1 <= r->x1 + 1) { *x0 = r->x0; *x1 = r->x1; return; }   /* (y: a shadowed line's box is a little taller) */
+        float t = fabsf(r->l - r->f) > 1 ? (m - r->f) / (r->l - r->f) : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;                      /* how high the line is there */
+        if (fabsf(r->y0 + t * (r->ly0 - r->y0) - y0) <= 0.3f * h + 1 && fabsf(r->y1 + t * (r->ly1 - r->y1) - y1) <= 0.3f * h + 1 && *x0 >= r->x0 - 1 && *x1 <= r->x1 + 1) { *x0 = r->x0; *x1 = r->x1; return; }   /* (y: a shadowed line's box is a little taller) */
     }
 }
 int gta_menu_frame(void) { return !gta_last3d; }   /* the last frame drew no 3D: a menu or loading screen (gta3_mode.c) */
@@ -685,13 +722,13 @@ static float gta_wide2d(Dev9 *d, uint32_t prim, uint8_t *v, uint32_t st, uint32_
             continue;
         }
         run_add(x0, x1, y0, y1);
-        Run2d line = {x0, x1, y0, y1};
+        Run2d line = run_of(x0, x1, y0, y1);
         while (b < nv) {
             uint32_t e = b + k < nv ? b + k : nv; float p0, p1, q0, q1; BOX(b, e, p0, p1, q0, q1);
             if (p1 - p0 >= 0.95f * W || !same_line(&line, p0, p1, q0, q1)) break;
-            run_add(p0, p1, q0, q1); if (p1 > line.x1) line.x1 = p1; if (p0 < line.x0) line.x0 = p0; b = e;
+            run_add(p0, p1, q0, q1); run_take(&line, p0, p1, q0, q1); b = e;
         }
-        float r0 = line.x0, r1 = line.x1, c; run_extent(&r0, &r1, line.y0, line.y1);   /* the whole line, from the last frame */
+        float r0 = line.x0, r1 = line.x1, c; run_extent(&r0, &r1, line.f, line.y0, line.y1);   /* the whole line, from the last frame */
         if (r0 > line.x0) r0 = line.x0; if (r1 < line.x1) r1 = line.x1;
         c = 0.5f * (r0 + r1); float at = c < W / 3 ? 0 : c > 2 * W / 3 ? W : W / 2;
         for (uint32_t i = a; i < b; i++) VX(i) = at + (VX(i) - at) * s;
@@ -1138,11 +1175,13 @@ M(dv_StretchRect, 6)                                   /* (src, src rect, dst, d
     Surf9 *s = obj(ARG(1), O9_SURF), *t = obj(ARG(3), O9_SURF); if (!s || !t) RET(D3DERR_INVALIDCALL, 6);
     if (frame_log) fprintf(stderr, "flog: StretchRect %u (%ux%u) -> %u (%ux%u)%s%s\n", s->id, s->w, s->h, t->id, t->w, t->h, ARG(2) ? " src rect" : "", ARG(4) ? " dst rect" : "");
     uint32_t *p = cmd_begin(DSR_BLT, 48); p[0] = t->id; rect_of(t, ARG(4), (int32_t *)p + 1); p[5] = s->id; rect_of(s, ARG(2), (int32_t *)p + 6); p[10] = 0; p[11] = 0; cmd_end();
+    set_rt(the_dev);                                     /* (the renderer's blit draws into its target: the device's own back) */
     t->gpu_newer = 1; RET(D3D_OK, 6);
 END
 M(dv_ColorFill, 4)                                     /* (surface, rect, color) */
     Surf9 *t = obj(ARG(1), O9_SURF); if (!t) RET(D3DERR_INVALIDCALL, 4);
     uint32_t *p = cmd_begin(DSR_BLT, 48); p[0] = t->id; rect_of(t, ARG(2), (int32_t *)p + 1); p[5] = 0; memset(p + 6, 0, 16); p[10] = 0x400; p[11] = ARG(3); cmd_end();
+    set_rt(the_dev);                                     /* (as StretchRect) */
     t->gpu_newer = 1; RET(D3D_OK, 4);
 END
 M(dv_SetRenderTarget, 3) DEV_ME                        /* (index, surface); index 0 only; the viewport becomes the whole target */
@@ -1251,7 +1290,7 @@ static void probe(Dev9 *d, const char *what, uint32_t a, uint32_t b)
     if (d->tex[0]) { size_t l = strlen(probe_desc); snprintf(probe_desc + l, sizeof probe_desc - l, " | tex fmt %u %ux%u lv %u", d->tex[0]->fmt, d->tex[0]->w, d->tex[0]->h, d->tex[0]->levels); }
     { size_t l = strlen(probe_desc); snprintf(probe_desc + l, sizeof probe_desc - l, " | light %u ambient %08x colorvertex %u diffsrc %u | alpharef %u afunc %u atest %u", d->rs[137], d->rs[139], d->rs[141], d->rs[145], d->rs[24], d->rs[25], d->rs[15]); }
 }
-M(dv_DrawPrimitive, 4) DEV_ME                          /* (type, start vertex, primitives) */
+M(dv_DrawPrimitive_, 4) DEV_ME                          /* (type, start vertex, primitives) */
     probe(me, "DrawPrimitive", ARG(1), ARG(3));
     if (me->vs) { if (shader_bind(me) && !prog_draw_vb(me, ARG(1), (int32_t)ARG(2), 0, prim_verts(ARG(1), ARG(3)), 0, 0)) prog_draw(me, ARG(1), ARG(2), prim_verts(ARG(1), ARG(3)), 0, 0, 0, 0); RET(D3D_OK, 4); }
     if (me->prog) { prog_draw(me, ARG(1), ARG(2), prim_verts(ARG(1), ARG(3)), 0, 0, 0, 0); RET(D3D_OK, 4); }
@@ -1291,7 +1330,7 @@ static void callers_log(Ctx *c, int quad)   /* development (D3D9_CALLERS=<frame>
     for (uint32_t k = 0; k < 64; k++) { uint32_t v = rt_r32(G_MEM, c->esp + 4 * k); if (v > 0x401000u && v < 0x857000u) fprintf(stderr, " %08x", v); }
     fprintf(stderr, "\n");
 }
-M(dv_DrawIndexedPrimitive, 7) DEV_ME                   /* (type, base vertex, min index, vertices, start index, primitives) */
+M(dv_DrawIndexedPrimitive_, 7) DEV_ME                   /* (type, base vertex, min index, vertices, start index, primitives) */
     probe(me, "DrawIndexedPrimitive", ARG(1), ARG(6));
     callers_log(c, ARG(4) == 4 && ARG(6) == 2 && ((me->decl ? me->decl->fvf : me->fvf) & 0xe) == 4);
     if (frame_log && me->rt != me->back)
@@ -1310,7 +1349,7 @@ M(dv_DrawIndexedPrimitive, 7) DEV_ME                   /* (type, base vertex, mi
     (me->prog ? prog_draw_indexed : draw_indexed)(me, ARG(1), (int32_t)ARG(2), ARG(3), ARG(4), G_MEM + me->ib->mem + ARG(5) * is, is == 4, ni, 0, 0);
     ps2f_end(me); RET(D3D_OK, 7);
 END
-M(dv_DrawPrimitiveUP, 5) DEV_ME                        /* (type, primitives, data, stride) */
+M(dv_DrawPrimitiveUP_, 5) DEV_ME                        /* (type, primitives, data, stride) */
     probe(me, "DrawPrimitiveUP", ARG(1), ARG(2));
     if (me->vs) { if (shader_bind(me)) prog_draw(me, ARG(1), 0, prim_verts(ARG(1), ARG(2)), 0, 0, G_MEM + ARG(3), ARG(4)); RET(D3D_OK, 5); }
     if (me->prog) { prog_draw(me, ARG(1), 0, prim_verts(ARG(1), ARG(2)), 0, 0, G_MEM + ARG(3), ARG(4)); RET(D3D_OK, 5); }
@@ -1318,7 +1357,7 @@ M(dv_DrawPrimitiveUP, 5) DEV_ME                        /* (type, primitives, dat
     uint32_t nv = prim_verts(ARG(1), ARG(2)), fvf; const uint8_t *v = gather(me, 0, nv, &fvf, G_MEM + ARG(3), ARG(4));
     if (v) emit(me, ARG(1), fvf, v, nv, 0, 0); RET(D3D_OK, 5);
 END
-M(dv_DrawIndexedPrimitiveUP, 9) DEV_ME                 /* (type, min index, vertices, primitives, indices, index format, data, stride) */
+M(dv_DrawIndexedPrimitiveUP_, 9) DEV_ME                 /* (type, min index, vertices, primitives, indices, index format, data, stride) */
     probe(me, "DrawIndexedPrimitiveUP", ARG(1), ARG(4));
     callers_log(c, ARG(3) == 4 && ARG(4) == 2 && ((me->decl ? me->decl->fvf : me->fvf) & 0xe) == 4);
     if (me->vs && !shader_bind(me)) RET(D3D_OK, 9);
@@ -1328,6 +1367,59 @@ M(dv_DrawIndexedPrimitiveUP, 9) DEV_ME                 /* (type, min index, vert
     (me->prog ? prog_draw_indexed : draw_indexed)(me, ARG(1), 0, ARG(2), ARG(3), G_MEM + ARG(5), ARG(6) == 102, ni, G_MEM + ARG(7) + ARG(2) * stride, stride);
     ps2f_end(me); RET(D3D_OK, 9);
 END
+/* Vertices already transformed (a declaration with POSITIONT, like an FVF with XYZRHW) skip vertex processing even with
+ * a vertex shader set: Direct3D 9 draws them as given. Prince of Persia: Warrior Within draws its movies
+ * and 2D that way with its last 3D shader still set, which put them off the screen. */
+/* With a pixel shader they go through a vertex shader of ours instead (one per declaration, vs_2_0 bytecode): the screen
+ * position to clip space by the viewport (c0, set for the draw), colours and texture coordinates passed on as given,
+ * white for a missing diffuse colour. Prince of Persia: Warrior Within composes its whole picture this way. */
+static Shader9 *pt_vs_for(Dev9 *d, Decl9 *decl)
+{
+    static struct { Decl9 *decl; Shader9 *vs; } cache[64]; static int n;
+    for (int k = 0; k < n; k++) if (cache[k].decl == decl) return cache[k].vs;
+    uint32_t t[256]; int k = 0, r = 0, pos = -1, col[2] = {-1, -1}, tc[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    t[k++] = 0xfffe0200u;                                                              /* vs_2_0 */
+    t[k++] = 0x05000051u; t[k++] = 0xa00f0001u;                                        /* def c1, 1, 1, 1, 1 */
+    for (int j = 0; j < 4; j++) { float one = 1.0f; memcpy(&t[k++], &one, 4); }
+    for (int e = 0; e < decl->n && r < 16; e++) {
+        int u = decl->e[e].usage, i = decl->e[e].uidx, *slot = u == 9 && i == 0 ? &pos : u == 10 && i < 2 ? &col[i] : u == 5 && i < 8 ? &tc[i] : 0;
+        if (!slot || *slot >= 0) continue;
+        *slot = r; t[k++] = 0x0200001fu; t[k++] = 0x80000000u | (uint32_t)u | (uint32_t)i << 16; t[k++] = 0x900f0000u | (uint32_t)r++;
+    }
+    if (pos < 0) return 0;
+    uint32_t vp = 0x90e40000u | (uint32_t)pos;
+    t[k++] = 0x02000006u; t[k++] = 0x80080000u; t[k++] = 0x90ff0000u | (uint32_t)pos;   /* rcp r0.w, v.w (w = 1 / rhw) */
+    t[k++] = 0x04000004u; t[k++] = 0x80030001u; t[k++] = vp; t[k++] = 0xa0e40000u; t[k++] = 0xa0ee0000u;   /* mad r1.xy, v, c0, c0.zwzw */
+    t[k++] = 0x02000001u; t[k++] = 0x80040001u; t[k++] = vp;                            /* mov r1.z, v.z */
+    t[k++] = 0x03000005u; t[k++] = 0xc0070000u; t[k++] = 0x80e40001u; t[k++] = 0x80ff0000u;   /* mul oPos.xyz, r1, r0.w */
+    t[k++] = 0x02000001u; t[k++] = 0xc0080000u; t[k++] = 0x80ff0000u;                   /* mov oPos.w, r0.w */
+    for (int i = 0; i < 2; i++) if (col[i] >= 0 || i == 0) { t[k++] = 0x02000001u; t[k++] = 0xd00f0000u | (uint32_t)i; t[k++] = col[i] >= 0 ? 0x90e40000u | (uint32_t)col[i] : 0xa0e40001u; }
+    for (int i = 0; i < 8; i++) if (tc[i] >= 0) { t[k++] = 0x02000001u; t[k++] = 0xe00f0000u | (uint32_t)i; t[k++] = 0x90e40000u | (uint32_t)tc[i]; }
+    t[k++] = 0x0000ffffu;
+    Shader9 *vs = calloc(1, sizeof *vs); vs->ref = 1; vs->dev = d; vs->len = 4u * (uint32_t)k; vs->mem = gmem(vs->len); memcpy(GP(vs->mem), t, vs->len);
+    vs->g = make_iface(O9_VS, vs);
+    if (n < 64) { cache[n].decl = decl; cache[n].vs = vs; n++; }
+    return vs;
+}
+static void pretransformed_draw(Ctx *c, void (*draw)(Ctx *), int nargs)
+{
+    Dev9 *d = obj(ARG(0), O9_DEV);
+    if (!d || !d->decl || (d->decl->fvf & 0xe) != 4 || (!d->vs && !d->ps)) { draw(c); return; }
+    if (d->ps) {
+        Shader9 *mine = pt_vs_for(d, d->decl);
+        if (!mine) { draw(c); return; }
+        Shader9 *keep = d->vs; float c0[4]; memcpy(c0, d->vsc[0], 16);
+        float vx = (float)d->vp[0], vy = (float)d->vp[1], vw = (float)(d->vp[2] ? d->vp[2] : 1), vh = (float)(d->vp[3] ? d->vp[3] : 1);
+        d->vsc[0][0] = 2.0f / vw; d->vsc[0][1] = -2.0f / vh; d->vsc[0][2] = -1.0f - 2.0f * vx / vw; d->vsc[0][3] = 1.0f + 2.0f * vy / vh;
+        d->vs = mine; d9_program_use(d, 0); draw(c); d->vs = keep; memcpy(d->vsc[0], c0, 16); d9_program_use(d, 0);
+        return;
+    }
+    Shader9 *keep = d->vs; d->vs = 0; d9_program_use(d, 0); draw(c); d->vs = keep;
+}
+static void dv_DrawPrimitive(Ctx *c) { pretransformed_draw(c, dv_DrawPrimitive_, 4); }
+static void dv_DrawIndexedPrimitive(Ctx *c) { pretransformed_draw(c, dv_DrawIndexedPrimitive_, 7); }
+static void dv_DrawPrimitiveUP(Ctx *c) { pretransformed_draw(c, dv_DrawPrimitiveUP_, 5); }
+static void dv_DrawIndexedPrimitiveUP(Ctx *c) { pretransformed_draw(c, dv_DrawIndexedPrimitiveUP_, 9); }
 TODO_M(dv_ProcessVertices, 7, D3DERR_INVALIDCALL)
 M(dv_CreateVertexDeclaration, 3) DEV_ME
     uint32_t e = ARG(1), n = 0; while (n < 64 && rt_r16(G_MEM, e + 8 * n) != 0xff) n++;

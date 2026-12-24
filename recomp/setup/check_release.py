@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""check_release.py <App.app> <game folder> <game.json>: fails if anything from the game got into a release.
+"""check_release.py <App.app> <game folder> <game.json>: fails if a release has something it must not, or lacks a licence.
 
-No game files by name, and no file in the app may contain stretches of the game's own executable code."""
-import json, os, struct, sys
+No game files by name, no pictures, sound or video but the app's icon, and no file with stretches of the game's own
+executable code. Nothing names the home folder, the account or the source folder of the Mac it was built on, inside
+toolkit.tar.xz included. Everything compiled runs on the macOS the app is for. licenses.py's check has to pass. (The
+toolkit and the licences once the app is whole: a suite's games are checked one by one as they are added.)"""
+import json, os, struct, sys, tarfile
+import licenses
 
 app, game, cfgp = sys.argv[1:4]
 cfg = json.load(open(cfgp))
 BAD = (".exe", ".dll", ".mpq", ".lng", ".bik", ".smk", ".wav", ".m3d", ".asi", ".tank", ".dsmap", ".dsres")
 ALLOW_LIST = os.path.join("Resources", "setup", "lists")
+HOME = os.path.expanduser("~")
+SOURCE = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BUILDER = [p.encode() for p in {HOME, os.path.realpath(HOME), SOURCE}]
+TARGET = tuple(int(n) for n in os.environ.get("MACOSX_DEPLOYMENT_TARGET", "14.0").split(".")[:2])
 
 
 def ci(folder, rel):
@@ -69,22 +77,71 @@ def code_samples(path):
     return []
 
 
+def media(d):
+    """a picture, sound or video by its first bytes"""
+    return d[:4] in (b"\x89PNG", b"GIF8", b"OggS", b"RIFF", b"DDS ", b"fLaC", b"II*\0", b"MM\0*") or d[4:8] == b"ftyp" \
+        or d[:3] in (b"\xff\xd8\xff", b"ID3") or d[:2] in (b"BM", b"\xff\xfb")
+
+
+def minos(d):
+    """the oldest macOS a compiled file (each slice of a fat one) runs on, as (major, minor); None for any other file"""
+    magic = struct.unpack_from(">I", d, 0)[0] if len(d) > 32 else 0
+    if magic == 0xcafebabe:
+        return max(minos(d[struct.unpack_from(">I", d, 16 + 20 * k)[0]:]) or (99, 0) for k in range(struct.unpack_from(">I", d, 4)[0]))
+    if magic != 0xcffaedfe:
+        return None
+    p = 32
+    for _ in range(struct.unpack_from("<I", d, 16)[0]):
+        cmd, size = struct.unpack_from("<II", d, p)
+        if cmd in (0x32, 0x24):                                  # LC_BUILD_VERSION, LC_VERSION_MIN_MACOSX
+            v = struct.unpack_from("<I", d, p + (12 if cmd == 0x32 else 8))[0]
+            return v >> 16, v >> 8 & 255
+        p += size
+    return 99, 0                                                 # doesn't say
+
+
+def file_problems(name, d):
+    """what must not be in a file, the app's own or one inside its toolkit"""
+    out = [f"names {b.decode()}, a folder of the Mac it was built on: {name}" for b in BUILDER if b in d]
+    if (minos(d) or TARGET) > TARGET:
+        out.append("needs a macOS newer than %d.%d: %s" % (*TARGET, name))
+    return out
+
+
+def toolkit_problems(path):
+    out = []
+    with tarfile.open(path) as tar:
+        for m in tar:
+            if os.path.basename(HOME) in (m.uname, m.gname):
+                return out + [f"names the account it was made on as its files' owner: {path}"]
+            if m.isfile():
+                out += file_problems("toolkit.tar.xz: " + m.name, tar.extractfile(m).read())
+    return out
+
+
 samples = [s for rel in [cfg["exe"]] + [l["file"] for l in cfg.get("libs", [])] for s in code_samples(ci(game, rel))]
 samples = [s for s in samples if len(set(s)) > 12]              # real code, not padding
 problems = []
 for base, _, names in os.walk(app):
-    if os.path.join(base, "").find(ALLOW_LIST) >= 0:
-        continue
+    ours = os.path.join(base, "").find(ALLOW_LIST) >= 0          # the address lists: numbers about the game's code, none of it
     for name in names:
         p = os.path.join(base, name)
-        if name.lower().endswith(BAD) or (name.startswith("lift_") and name.endswith((".c", ".o"))) or name == "libgame.dylib" and "stub" not in base:
+        if not ours and (name.lower().endswith(BAD) or (name.startswith("lift_") and name.endswith((".c", ".o"))) or name == "libgame.dylib" and "stub" not in base):
             problems.append("game file by name: " + p)
             continue
         if os.path.islink(p):
             continue
         d = open(p, "rb").read()
+        problems += file_problems(p, d)
+        if ours:
+            continue
         if any(s in d for s in samples):
             problems.append("contains the game's code: " + p)
+        if media(d):
+            problems.append("a picture, sound or video: " + p)
+if os.path.exists(os.path.join(app, "Contents", "Info.plist")):
+    problems += toolkit_problems(os.path.join(app, "Contents", "Resources", "setup", "toolkit.tar.xz"))
+    problems += licenses.Pack(app).check()
 for p in problems:
     print("RELEASE CHECK FAILED:", p)
 print(f"release check: {len(samples)} code samples, {len(problems)} problems")

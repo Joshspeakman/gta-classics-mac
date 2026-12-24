@@ -1,7 +1,7 @@
 {
   "name": "GTA Classics",
   "bundle_id": "io.github.joshspeakman.gta-classics",
-  "release_repo": "Joshspeakman/gta-classics-macos",
+  "release_repo": "Joshspeakman/gta-classics-mac",
   "binary": "GTA Classics",
   "icon_label": "GTA",
   "style": "iron",
