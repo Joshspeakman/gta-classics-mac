@@ -1,5 +1,5 @@
 {
-  "release_repo": "Joshspeakman/gta-classics-macos",
+  "release_repo": "Joshspeakman/gta-classics-mac",
   "tag_lowercase": true,
   "cc_args": [
     "-fPIC",
@@ -53,6 +53,22 @@
     "txd",
     "anim",
     "Mss32.dll"
+  ],
+  "addons": [
+    {
+      "name": "audio",
+      "into": "audio",
+      "merge": true,
+      "look": [
+        "../../../Audio"
+      ]
+    }
+  ],
+  "needs": [
+    {
+      "file": "audio/HEAD.WAV",
+      "text": "The radio and cutscene audio is missing. The Mac release keeps it outside the GTAIII folder: drop the whole Grand Theft Auto 3 app from Steam."
+    }
   ],
   "libs": [],
   "lift_args": [

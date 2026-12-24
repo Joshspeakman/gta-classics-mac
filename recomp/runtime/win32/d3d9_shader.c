@@ -177,8 +177,8 @@ static char *msl_vs(const char *in, size_t n, int ff, size_t *outlen)
         pos[0] ? "output." : "float4(0)", pos, c0[0] ? "saturate(output." : "float4(1)", c0, c0[0] ? ")" : "",
         t0[0] ? "output." : "float2(0)", t0[0] ? strcat(t0, ".xy") : "", t1[0] ? "output." : "float2(0)", t1[0] ? strcat(t1, ".xy") : "",
         c1[0] ? "saturate(output." : "float3(0)", c1[0] ? strcat(c1, ".rgb") : "", c1[0] ? ")" : "");
-    /* fog (d3d_x.pixfix.z on): table fog (pixfix.w) by depth and the table mode, as Direct3D ignores oFog then; else the
-     * shader's oFog (none written: no fog) */
+    /* fog (d3d_x.pixfix.z on): table fog (pixfix.w) by depth and the table mode, as Direct3D ignores oFog then (San
+     * Andreas' characters write one that is no fog factor, and set a table); else the shader's oFog (none written: no fog) */
     k += snprintf(code + k, sizeof code - (size_t)k,
         "        { float fd_ = vo_.pos.w, fm_ = d3d_x.fog.z; float tf_ = fm_ == 3 ? clamp((d3d_x.fog.y - fd_) / (d3d_x.fog.y - d3d_x.fog.x), 0.0, 1.0)"
         " : fm_ == 1 ? exp(-fd_ * d3d_x.fog.w) : fm_ == 2 ? exp(-(fd_ * d3d_x.fog.w) * (fd_ * d3d_x.fog.w)) : 1.0;\n"
@@ -208,9 +208,32 @@ static char *msl_ps(const char *in, size_t n, size_t *outlen)
     }
     *outlen = len; return s;
 }
+/* The pixel stage's inputs the vertex stage doesn't write (a ps_1_x shader's t2 and t3 after a vertex shader that writes
+ * oT0 and oT1: Prince of Persia: Warrior Within): Direct3D reads them as zero, Metal won't link the pair. Each one gets a
+ * member in the vertex output, set to zero. */
+static char *msl_fill_outputs(char *vs, size_t *vl, const char *ps)
+{
+    const char *in = strstr(ps, "_Input\n{"); if (!in) return vs;
+    const char *end = strstr(in, "};"); if (!end) return vs;
+    char *st = strstr(vs, "d3dvs_Output\n{\n"); if (!st) return vs;
+    int n = 0;
+    for (const char *a = strstr(in, "[[user("); a && a < end; a = strstr(a + 7, "[[user(")) {
+        const char *b = strchr(a + 7, ')'); if (!b || b - (a + 7) > 32) continue;
+        char attr[48]; snprintf(attr, sizeof attr, "[[user(%.*s)", (int)(b - (a + 7)), a + 7);
+        const char *ost = strstr(vs, "d3dvs_Output\n{"), *oend = ost ? strstr(ost, "};") : 0, *have = strstr(vs, attr);
+        if (have && ost && have > ost && have < oend) continue;
+        char member[96]; snprintf(member, sizeof member, "\tfloat4 zero_%d %s]];\n", n, attr);
+        st = strstr(vs, "d3dvs_Output\n{\n"); if (!st) break;
+        vs = msl_insert(vs, vl, (size_t)(st - vs) + 15, member);
+        char init[64]; snprintf(init, sizeof init, "        output.zero_%d = float4(0);\n", n);
+        vs = msl_before_return(vs, vl, init); n++;
+    }
+    return vs;
+}
 static void msl_create(Prog *p, const MOJOSHADER_parseData *v, const MOJOSHADER_parseData *f)
 {
     size_t vl, pl = 0; char *vs = msl_vs(v->output, (size_t)v->output_len, !f, &vl), *ps = f ? msl_ps(f->output, (size_t)f->output_len, &pl) : 0;
+    if (ps) vs = msl_fill_outputs(vs, &vl, ps);
     uint32_t na = 0, at[16][2], kinds = 0;
     for (int k = 0; k < v->attribute_count && na < 16; k++) {
         int sl = slot_of(v->attributes[k].usage, v->attributes[k].index); const char *nm = v->attributes[k].name;

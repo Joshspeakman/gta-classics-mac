@@ -145,6 +145,12 @@ functions[base]=source
 functions[base+2]=l.lift_function(base+2)[0]
 assert not l.internal and not l.unsup,(l.internal,l.unsup)
 
+# movsd xmm0,[esi]; movsd [edi],xmm0: the SSE2 move of 8 bytes. Its F2 prefix once made the store read as rep movs.
+base=0x409000
+code=bytearray(bytes.fromhex('f20f1006f20f1107c3'))
+l=lifter(base,code,[base]);functions[base]=l.lift_function(base)[0]
+assert not l.internal and not l.unsup,(l.internal,l.unsup)
+
 driver=r'''
 #include <assert.h>
 #include <stdlib.h>
@@ -191,6 +197,10 @@ int main(void) {
     run(&c,0x408010);assert(c.eax==42);
     c.eax=25;run(&c,0x1800502);assert(c.eax==25);
     for(unsigned i=0;i<2;i++) { c.ecx=i;run(&c,0x402000);assert(c.eax==40+i); }
+    c.ecx=5;c.esi=0x1000;c.edi=0x1100;
+    for(unsigned i=0;i<8;i++) { rt_w32(G_MEM,0x1000+4*i,0x100+i);rt_w32(G_MEM,0x1100+4*i,0); }
+    run(&c,0x409000);assert(c.ecx==5 && c.esi==0x1000 && c.edi==0x1100);
+    assert(rt_r32(G_MEM,0x1100)==0x100 && rt_r32(G_MEM,0x1104)==0x101 && rt_r32(G_MEM,0x1108)==0);
     free(G_MEM);puts("lifted guest flow: switch, atomics, nonlocal and adjusted return passed");
 }
 '''

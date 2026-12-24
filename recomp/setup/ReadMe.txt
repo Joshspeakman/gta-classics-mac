@@ -10,3 +10,6 @@
    Mac, and starts it. This takes a few minutes, and only happens once.
 
 The app doesn't include the game. You need your own copy. Your files aren't changed.
+
+The licences of the software in the app are in its Contents/Resources/Licenses folder. The launch window's app menu opens
+it: Open Source Licences.

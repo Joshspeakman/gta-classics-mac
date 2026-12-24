@@ -1042,8 +1042,10 @@ class Lifter:
         if mn in RET_FORMS: mn = 'ret'                                    # 'repz ret': AMD's two-byte return
         for pfx in ('rep ', 'repe ', 'repne ', 'lock '):
             if mn.startswith(pfx): rep = pfx.strip(); mn = mn[len(pfx):]
+        # (movsd and cmpsd are also SSE2 instructions: an xmm register in any operand means the SSE2 form. The store
+        # movsd [mem], xmm has it second, and its F2 prefix would otherwise read as rep: a string copy.)
         if not rep and mn in ('movsb', 'movsw', 'movsd', 'stosb', 'stosw', 'stosd', 'lodsb', 'lodsw', 'lodsd', 'scasb', 'scasw',
-                              'scasd', 'cmpsb', 'cmpsw', 'cmpsd') and not (ops and ops[0].type == X.X86_OP_REG and i.reg_name(ops[0].reg).startswith('xmm')):
+                              'scasd', 'cmpsb', 'cmpsw', 'cmpsd') and not any(o.type == X.X86_OP_REG and i.reg_name(o.reg).startswith('xmm') for o in ops):
             # Capstone drops F2 before movsd/cmpsd (it reads them as the SSE2 forms' prefix); Watcom emits "repnz movsd",
             # which the CPU runs as rep (F2/F3 on movs/stos/lods both mean repeat; on cmps/scas F2 is repne)
             pf = []

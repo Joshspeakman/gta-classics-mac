@@ -3,12 +3,24 @@
 #include "edition.h"
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <errno.h>
 #ifdef __linux__
 #define st_birthtimespec st_ctim
 #define st_atimespec st_atim
 #define st_mtimespec st_mtim
 #endif
+
+/* An app opened from the Finder may hold 256 files open (launchd's soft limit; a Terminal's is far higher). The game's
+ * files, the threads' and the system's libraries' share it, so it is raised as the program starts, up to the hard limit. */
+__attribute__((constructor)) static void raise_open_file_limit(void)
+{
+    struct rlimit r; rlim_t want = 10240;
+    if (getrlimit(RLIMIT_NOFILE, &r)) return;
+    if (r.rlim_max != RLIM_INFINITY && r.rlim_max < want) want = r.rlim_max;
+    if (r.rlim_cur == RLIM_INFINITY || r.rlim_cur >= want) return;
+    r.rlim_cur = want; setrlimit(RLIMIT_NOFILE, &r);
+}
 
 char w32_drive_c[1024];                /* host directory for C:\ (other than the game folder) */
 char w32_cwd[1024] = GAME_DIR_WIN;

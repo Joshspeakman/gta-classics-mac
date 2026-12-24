@@ -1857,6 +1857,10 @@ static void state_TEXM3X2PAD(Context *ctx)
     ctx->texm3x2pad_dst0 = ctx->dest_arg.regnum;
 } // state_TEXM3X2PAD
 
+// (port) the TEXREG2xx opcodes sample the destination's stage: it needs its sampler (and the source's coordinates)
+static void state_TEXREG2AR(Context *ctx) { state_texops(ctx, "TEXREG2AR", 2, 0); }
+static void state_TEXREG2GB(Context *ctx) { state_texops(ctx, "TEXREG2GB", 2, 0); }
+static void state_TEXREG2RGB(Context *ctx) { state_texops(ctx, "TEXREG2RGB", 2, 0); }
 static void state_TEXM3X2TEX(Context *ctx)
 {
     if (shader_version_atleast(ctx, 1, 4))
@@ -3628,6 +3632,13 @@ static void process_definitions(Context *ctx)
                     break;
 
                 case REG_TYPE_ADDRESS:
+                    // (port) a ps_1_x texture register (REG_TYPE_TEXTURE, the same number) starts as its texture
+                    //  coordinate: the Metal profile reads it from the stage's input, so it is an attribute too
+                    //  (Prince of Persia: Warrior Within's "tex t0" shaders had no input struct)
+                    if (shader_is_pixel(ctx) && !shader_version_atleast(ctx, 1, 4))
+                        add_attribute_register(ctx, REG_TYPE_TEXTURE, regnum, MOJOSHADER_USAGE_TEXCOORD, regnum, 0xF, 0);
+                    ctx->profile->global_emitter(ctx, regtype, regnum);
+                    break;
                 case REG_TYPE_PREDICATE:
                 case REG_TYPE_TEMP:
                 case REG_TYPE_LOOP:

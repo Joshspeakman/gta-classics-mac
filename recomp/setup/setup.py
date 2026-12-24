@@ -93,7 +93,29 @@ def locate_game(folder, cfg):
     return None
 
 
-def check_game(game, cfg):
+def addon_source(game, add):
+    """Where an addon's files are: the first of its "look" places that exists, beside the game or at ~/... (Steam's
+    Half-Life); a folder (Ghost Recon's Mods/Mp1) or a file (San Andreas' msvcr71.dll)."""
+    for rel in add.get("look", []):
+        there = os.path.normpath(os.path.join(game, os.path.expanduser(rel)))
+        if os.path.exists(there):
+            return there
+    return None
+
+
+def has_file(game, relative, cfg):
+    """Whether `relative` is in the game folder, or in an addon that is merged into the folder it belongs to."""
+    if find_ci(game, relative):
+        return True
+    for add in cfg.get("addons", []):
+        if add.get("merge") and relative.lower().startswith(add["into"].lower() + "/"):
+            there = addon_source(game, add)
+            if there and find_ci(there, relative[len(add["into"]) + 1:]):
+                return True
+    return False
+
+
+def check_game(game, cfg, in_place=False):
     exe = find_ci(game, cfg["exe"])
     if not exe:
         raise Stop(f"That folder doesn't have {cfg['exe']} in it.")
@@ -104,6 +126,9 @@ def check_game(game, cfg):
     missing = [r for r in cfg["required"] if not find_ci(game, r)]
     if missing:
         raise Stop(f"The game folder is incomplete: {missing[0]} is missing.")
+    for need in cfg.get("needs", []):           # files with their own words for the player when they are missing
+        if not (find_ci(game, need["file"]) if in_place else has_file(game, need["file"], cfg)):
+            raise Stop(need["text"])
 
 
 def copy_game(src, dest, bar):
@@ -124,18 +149,26 @@ def copy_game(src, dest, bar):
 
 def merge_addons(src, dest, cfg):
     """game.json "addons": pieces the game folder may lack that sit beside it instead (Ghost Recon's expansions, downloaded
-    on a Mac as separate Steam depots): each one found is copied in. Missing ones are fine; the launch window says how."""
+    on a Mac as separate Steam depots): each one found is copied in. Missing ones are fine; the launch window says how.
+    With "merge", the files of a folder the game has only a part of (GTA III's audio) are added to it, its own kept."""
+    def copy(there, into):
+        os.makedirs(os.path.dirname(into), exist_ok=True)
+        if subprocess.run(["/bin/cp", "-cR", there, into], capture_output=True).returncode != 0:
+            r = subprocess.run(["/bin/cp", "-R", there, into], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise Stop("Couldn't copy the game: is there enough free space? " + r.stderr.strip()[:160])
+
     for add in cfg.get("addons", []):
-        if find_ci(dest, add["into"]):
+        have, there = find_ci(dest, add["into"]), addon_source(src, add)
+        if not there or (have and not add.get("merge")):
             continue
-        for rel in add.get("look", []):
-            there = os.path.normpath(os.path.join(src, os.path.expanduser(rel)))   # beside the game, or ~/... (Steam's Half-Life)
-            if os.path.exists(there):                   # a folder (Ghost Recon's Mods/Mp1) or a file (San Andreas' msvcr71.dll)
-                into = os.path.join(dest, add["into"])
-                os.makedirs(os.path.dirname(into), exist_ok=True)
-                if subprocess.run(["/bin/cp", "-cR", there, into], capture_output=True).returncode != 0:
-                    subprocess.run(["/bin/cp", "-R", there, into], capture_output=True)
-                break
+        if not have:
+            copy(there, os.path.join(dest, add["into"]))
+            continue
+        names = {n.lower() for n in os.listdir(have)}
+        for name in sorted(os.listdir(there)):
+            if name.lower() not in names:
+                copy(os.path.join(there, name), os.path.join(have, name))
 
 
 def patches(cfg, original):
@@ -445,7 +478,7 @@ def main():
             copy_game(src, dest, bar)
             merge_addons(src, dest, cfg)
     else:
-        check_game(dest, cfg)
+        check_game(dest, cfg, in_place=True)
     bar.finish()
     run.prepare(dest, bar)
     if cfg.get("pipeline"):
